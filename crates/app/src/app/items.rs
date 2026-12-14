@@ -331,6 +331,11 @@ impl App {
                     it.mtime,
                     it.size,
                 );
+                if fence.smart.as_ref().and_then(|s| s.template.as_deref()) == Some("papers")
+                    && self.state.config.settings.workbench.recent
+                {
+                    view.paper_unread = it.path().map(|p| self.workbench.unread(p));
+                }
                 view.caption = caption;
                 view.detail = detail;
                 if self.state.config.settings.workbench.tags {

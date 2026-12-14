@@ -9,6 +9,7 @@ import sys
 import time
 import panel as host
 import insights
+import headlines
 from panel import A, B, G, O, S, V, btn, cell, esc, line
 from store import ROOT, ZONE, fields, get, lock, now, put, safe, when, changed
 
@@ -121,7 +122,50 @@ class Pages(host.Panel):
         nav = line(*(btn(label,'page-'+page,self.section==page,V if page=='home' else A) for page,label in PAGES[self.kind]))
         if time.time()<self.until and self.notice:
             out.insert(0,cell(self.notice,'',O,'bold=true'))
-        return '\n'.join([nav,' | pane='+self.section+' hidden=true','---']+out[:287])
+        result = [nav,' | pane='+self.section+' hidden=true','---']+out[:287]
+        try:
+            summary = self.summary()
+        except Exception:
+            # An inaccessible task source must not disable panel actions.
+            summary = ''
+        if summary:
+            result.append('@summary '+summary+' | hidden=true')
+        return '\n'.join(result)
+
+    def summary(self):
+        current = now()
+        day = current.date()
+        iso = day.isoformat()
+        if self.kind=='clock':
+            state = get('timer.json',host.timer_default())
+            count = totals(get('sessions.json',[]),day)[day][1]
+            return headlines.timer_caption(state,host.elapsed(state,time.time()),count)
+        if self.kind=='focus':
+            entries = {}
+            for _,path in host.plan():
+                if path and path.name!='现在.md':
+                    m = fields(safe(path))
+                    entries[path] = (m.get('状态',''),when(m.get('截止'))[0])
+            for _,_,_,path,_ in host.tasks()[0]:
+                m = fields(safe(path))
+                entries[path] = (m.get('status',''),when(m.get('due'))[0])
+            return headlines.focus_caption(entries.values(),day)
+        rows,errors,daily = host.rows(ROOT,day)
+        done = headlines.done_boxes(safe(daily).read_text(encoding='utf-8-sig'),iso) if daily.is_file() else 0
+        for folder in ('TaskNotes/Tasks','TaskNotes/循环任务'):
+            for path in (ROOT/folder).rglob('*.md'):
+                try:
+                    m=fields(safe(path))
+                    if 'archived' in (m.get('tags') or []):
+                        continue
+                    if m.get('recurrence'):
+                        done += any(when(x)[0]==iso for x in m.get('complete_instances') or [])
+                    elif m.get('status') in ('done','completed'):
+                        dates=[when(m.get(k))[0] for k in ('scheduled','due')]
+                        done += iso in dates or (not any(dates) and when(m.get('completedDate'))[0]==iso)
+                except Exception:
+                    errors+=1
+        return headlines.day_caption(rows,done,current)+('  *' if errors else '')
 
     def file_dates(self,ahead):
         rows = insights.reminders(HERE.parents[1]/'workbench-local.json',now().date(),ahead)

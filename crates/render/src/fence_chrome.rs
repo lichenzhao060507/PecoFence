@@ -467,6 +467,22 @@ pub struct TitleDeco {
     pub locked: bool,
 }
 
+// Keep folder hit targets intact. Only the root glyph changes with the portal's role.
+fn portal_glyph(title: &str) -> &'static str {
+    match title.trim() {
+        "下载" | "Downloads" => "\u{E896}",
+        "课程" => "\u{E8F1}",
+        "大学" => "\u{E7BE}",
+        "雅思" => "\u{E8D2}",
+        "竞赛" => "\u{E7C1}",
+        "科研" => "\u{EA80}",
+        s if s.contains("工程") => "\u{E943}",
+        s if s.contains("Stata") => "\u{E9F9}",
+        s if s.contains("机器学习") => "\u{E950}",
+        _ => "\u{E8B7}",
+    }
+}
+
 /// Lock (Segoe Fluent E72E): the glyph of a fence whose position and size are locked, shown
 /// before the chevron while the pointer is over the fence.
 pub const LOCK_GLYPH: &str = "\u{E72E}";
@@ -3851,10 +3867,6 @@ impl FenceChrome {
                 if pill.is_none() && tab.active {
                     let color = tab.color.unwrap_or_else(|| foreground.link_ink());
                     marker(marker_x, marker_w, color, ta)?;
-                } else if !tab.active
-                    && let Some(color) = tab.color
-                {
-                    marker(marker_x, marker_w, color, ta * 0.7)?;
                 }
                 let shown_on = lens_opacity(theme, opacity, tab.active);
                 let foreground =
@@ -3908,7 +3920,12 @@ impl FenceChrome {
                             let box_r = glyph_up_square(tab_glyph_centre(caption_x), title_h);
                             draw_up_box_fill(session, &backdrop, theme, scale, box_r, state, ta)?;
                         }
-                        session.draw_text("\u{E8B7}", &self.title_glyph_format, &slot, &brush);
+                        session.draw_text(
+                            portal_glyph(tab.title),
+                            &self.title_glyph_format,
+                            &slot,
+                            &brush,
+                        );
                     }
                 }
                 self.draw_caption(
@@ -4004,7 +4021,7 @@ impl FenceChrome {
                         if deco.up_button {
                             "\u{E74A}"
                         } else {
-                            "\u{E8B7}"
+                            portal_glyph(title)
                         },
                         &self.title_glyph_format,
                         &slot,
@@ -4426,7 +4443,7 @@ impl FenceChrome {
             if tab.folder_icon {
                 let brush = session.create_solid_brush(with_alpha(color, ta))?;
                 session.draw_text(
-                    "\u{E8B7}",
+                    portal_glyph(tab.title),
                     &self.title_glyph_format,
                     &Rect::from_xywh(
                         caption.left - tab_icon_w(desktops) - TAB_ICON_W - 2.0,

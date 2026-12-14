@@ -363,9 +363,9 @@ impl FenceViewState {
         let done = self.poster(WM_APP_TAB_SWAP_DONE, self.swap_gen);
         let started = motion.batch(
             || {
-                motion.fade_to(&o, 0.0, motion::FASTER, Curve::Linear)?;
-                motion.fade_to(&n, 1.0, motion::FASTER, Curve::Linear)?;
-                motion.move_to(&n, left, top, motion::FAST, Curve::Decelerate)
+                motion.fade_to(&o, 0.0, Duration::from_millis(125), Curve::Smooth)?;
+                motion.fade_to(&n, 1.0, Duration::from_millis(125), Curve::Smooth)?;
+                motion.move_to(&n, left, top, motion::FAST, Curve::Smooth)
             },
             done,
         );

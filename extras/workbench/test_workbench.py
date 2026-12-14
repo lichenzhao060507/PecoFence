@@ -6,10 +6,30 @@ import tempfile
 import unittest
 
 import insights
+import headlines
 import maintenance as m
 
 
 class Pages(unittest.TestCase):
+    def test_rolled_agenda(self):
+        day=dt.datetime(2026,1,1,10,30)
+        tasks=[('12:30–13:00','hidden'),('','hidden'),('08:30','hidden')]
+        self.assertEqual(headlines.day_caption(tasks,2,day),'已完成 2/5  ·  下一项 12:30')
+        self.assertEqual(headlines.day_caption([],3,day),'已完成 3/3')
+        boxes='- [x] A\n~~~\n- [x] code\n~~~\n- [X] 📅 2025-12-31 old\n- [ ] todo'
+        self.assertEqual(headlines.done_boxes(boxes,'2026-01-01'),1)
+
+    def test_rolled_focus(self):
+        tasks=[('进行中','2026-01-03'),('done','2026-01-01'),('open','2026-01-04'),
+               ('in-progress',''),('open','2025-12-31'),('等结果','2026-01-01')]
+        self.assertEqual(headlines.focus_caption(tasks,dt.date(2026,1,1)),'进行中 2  ·  临近截止 1')
+
+    def test_rolled_clock(self):
+        state={'mode':'focus','start':1}
+        self.assertEqual(headlines.timer_caption(state,388,3),'🍅 18:32  ·  今日 3 次')
+        state.update(start=0,mode='watch')
+        self.assertIn('暂停 正计时 01:01',headlines.timer_caption(state,61,0))
+
     def test_clock(self):
         rows = [('10:00','later','a'),('','untimed','b'),('9:00–09:20','read','c'),
                 ('08:00','earlier','d'),('09:10','call','e')]

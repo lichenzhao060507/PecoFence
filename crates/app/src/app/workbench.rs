@@ -16,6 +16,7 @@ type FollowResult = Vec<(String, String, Identity)>;
 #[serde(default)]
 struct Extras {
     reading: Vec<String>,
+    read_papers: HashSet<String>,
     deadlines: HashMap<String, String>,
     pins: HashSet<String>,
     notes: HashMap<String, String>,
@@ -77,10 +78,13 @@ impl Library {
             Err(_) => None,
         };
         let readable = data.is_some();
-        let Saved { lists, extra } = data.unwrap_or_else(|| Saved {
+        let Saved { lists, mut extra } = data.unwrap_or_else(|| Saved {
             lists: Lists::default(),
             extra: Extras::default(),
         });
+        extra
+            .read_papers
+            .extend(extra.reading.iter().map(|p| studies::paper_id(p)));
         Self {
             file,
             readable,
@@ -146,7 +150,7 @@ impl App {
             _ => None,
         }
     }
-    fn library_paths(&self, items: &[ItemId]) -> Vec<String> {
+    pub(super) fn library_paths(&self, items: &[ItemId]) -> Vec<String> {
         items
             .iter()
             .filter_map(|id| self.state.item(*id)?.path())
@@ -313,6 +317,7 @@ impl App {
     pub(super) fn clear_recent(&mut self) {
         self.workbench.data.1.clear();
         self.workbench.extra.reading.clear();
+        self.workbench.extra.read_papers.clear();
         self.save_library();
         self.refresh_library();
     }
@@ -444,6 +449,10 @@ impl Library {
                 }
                 moved = true;
             }
+        }
+        if self.extra.read_papers.remove(&studies::paper_id(old)) {
+            self.extra.read_papers.insert(studies::paper_id(new));
+            moved = true;
         }
         if let Some(date) = self.extra.deadlines.remove(&k) {
             self.extra.deadlines.entry(to.clone()).or_insert(date);

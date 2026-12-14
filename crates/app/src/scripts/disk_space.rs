@@ -12,6 +12,7 @@ pub(crate) fn matches(path: &Path) -> bool {
 fn screen(drives: &[Drive]) -> String {
     const GIB: f64 = 1073741824.;
     let mut rows = Vec::new();
+    let mut summary = Vec::new();
     for d in drives.iter().filter(|d| d.size > 0) {
         let free = d.free.min(d.size) as f64;
         let pct = 100. * free / d.size as f64;
@@ -23,11 +24,23 @@ fn screen(drives: &[Drive]) -> String {
             "#A6CEC0"
         };
         let letter = d.letter;
+        if summary.len() < 4 {
+            summary.push(format!("{letter} {pct:.0}%"));
+        }
         rows.push(format!("{letter} 盘    可用 {:.1} / {:.1} GiB    ·    {pct:.1}% | open={letter}:\\ color={color} tooltip=打开{letter}盘",free/GIB,d.size as f64/GIB));
     }
     if rows.is_empty() {
         "没有可读的本地磁盘".into()
     } else {
+        let more = if rows.len() > summary.len() {
+            format!(" +{}", rows.len() - summary.len())
+        } else {
+            String::new()
+        };
+        rows.push(format!(
+            "@summary 可用 {}{more} | hidden=true",
+            summary.join("  ")
+        ));
         rows.join("\n")
     }
 }
@@ -76,7 +89,8 @@ fn workspace_disk_warning() {
             free: 70,
         },
     ]);
-    assert_eq!(s.lines().count(), 2);
+    assert_eq!(s.lines().count(), 3);
+    assert!(s.ends_with("@summary 可用 C 9%  D 70% | hidden=true"));
     assert!(
         s.contains("9.0%") && s.contains("#E5AB99") && s.contains("70.0%") && s.contains("#A6CEC0")
     );

@@ -1332,19 +1332,17 @@ impl FenceViewState {
                 Curve::Linear,
             );
         }
-        // Open: WinUI Expander's 333 ms decelerate. Close: 167 ms eased in and out, as Liquid
-        // Glass always closed. Expander's collapse curve (1,1,0,1) is almost vertical at
-        // mid-time: a 560 px fence lost up to 288 px in one frame and read as a cut (88 px now).
-        let (dur, curve) = if rolled {
-            (motion::FAST, Curve::Smooth)
+        // Continuously ease both ends. Shorten a reversal in proportion to the
+        // remaining travel, without changing the hover delay or reduced motion.
+        let distance = cur_h.abs_diff(to_h) as f32 / self.scale();
+        let ms = if rolled {
+            150.0 + distance * 0.09
         } else {
-            (motion::SLOW, Curve::Decelerate)
+            182.0 + distance * 0.13
         };
-        let curve = if self.theme.liquid_glass {
-            Curve::Smooth
-        } else {
-            curve
-        };
+        let dur =
+            std::time::Duration::from_millis(ms.min(if rolled { 215.0 } else { 275.0 }) as u64);
+        let curve = Curve::Smooth;
         self.height_anim_begins(mid_roll);
         self.roll_anim = Some(RollAnim {
             height: self

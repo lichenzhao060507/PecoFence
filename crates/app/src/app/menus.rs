@@ -47,6 +47,7 @@ const CMD_ITEM_EMPTY_BIN: u32 = 107;
 /// Windows' part has rows of ours for them.
 const CMD_ITEM_CUT: u32 = 111;
 const CMD_ITEM_COPY: u32 = 112;
+const CMD_ITEM_COPY_PATH: u32 = 133;
 /// 以管理员身份运行: one program, batch file or management console, or a shortcut to it, through
 /// Windows' UAC prompt.
 const CMD_ITEM_RUNAS: u32 = 119;
@@ -800,6 +801,15 @@ impl App {
             CMD_ITEM_PROPERTIES => self.show_properties(fence, &items, Some((x, y))),
             CMD_ITEM_CUT => self.clipboard_verb(fence, &items, true),
             CMD_ITEM_COPY => self.clipboard_verb(fence, &items, false),
+            CMD_ITEM_COPY_PATH => {
+                let selected = self.library_paths(&items);
+                let ok = !selected.is_empty()
+                    && selected.len() == items.len()
+                    && clipboard::set_text(self.control.hwnd(), &selected.join("\r\n"));
+                if let Some(w) = self.window_for(fence) {
+                    w.show_path_copy_result(ok);
+                }
+            }
             CMD_ITEM_TO_INBOX if self.state.smart_spec(fence).is_none() => {
                 if let Some(inbox) = self.state.inbox_id() {
                     self.move_items(&items, inbox);
@@ -1034,6 +1044,9 @@ impl App {
         // property sheet in a process that may be replaced, or in this one.
         let mut own = vec![("open", 0), ("delete", 0), ("rename", 0), ("empty", 0)];
         own.extend([("cut", CMD_ITEM_CUT), ("copy", CMD_ITEM_COPY)]);
+        if self.library_paths(items).len() == items.len() {
+            own.push(("copyaspath", 0));
+        }
         own.push(("properties", CMD_ITEM_PROPERTIES));
         own.extend(admin.then_some(("runas", 0)));
         let part = id.map(|id| ShellPart::add(&menu, id, &entries, own));
@@ -1052,6 +1065,15 @@ impl App {
         // work as there (right-click, then M).
         .key('O')
         .default_item(CMD_ITEM_OPEN);
+        if self.library_paths(items).len() == items.len() {
+            menu.item(
+                CMD_ITEM_COPY_PATH,
+                pecofence_core::i18n::text("复制路径"),
+                false,
+                false,
+            )
+            .icon(glyph::COPY);
+        }
         self.library_menu(&menu, fence, items);
         if admin {
             menu.item(

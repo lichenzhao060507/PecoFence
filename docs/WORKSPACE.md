@@ -25,6 +25,15 @@
 | 课程 / 大学 / 雅思 | 收藏夹 / 最近使用 / 颜色标签 | 最近文献 / 最近阅读 |
 | 番茄钟 | 磁盘空间 | Stata / 机器学习讲义 |
 
+## 收起时的摘要与快捷操作
+
+开启工作台的标题栏动态信息后，脚本可用最后一行 \`@summary 摘要 | hidden=true\` 提供收起时的短文字，最多 52 个字符。请避免输出文件名、任务内容或剪贴板文本。当前扩展仅在标题里显示统计和时间。
+
+- 番茄钟区分专注、休息、正计时和暂停，今日次数只计完整结束的专注段。日程显示已勾选的今日事项数和总数，有未来定时事项时显示下一项时间。星号表示部分来源未读到。
+- 任务焦点统计当前规划和普通任务中明确标为进行中的记录，临近截止统计今天、明天和后天有明确截止日期的未结束项目，排除等结果和逾期项目。
+- 磁盘空间显示可用比例。最近文献按当前列表统计今天创建的文件及未读项。未读表示没有本机分区打开记录，同一目录组中同名 PDF、Markdown 共用状态。清空访问记录也会重置未读统计。
+- 活动标签显示下划线。文件夹入口根据标题选用线性图标，未识别的标题保留文件夹图标。右键项目选择「复制路径」可复制完整文件路径，批量选择时每个路径占一行。分区菜单和标题栏复制按钮仍复制分区路径。
+
 ## 备份与恢复
 
 便携模式下，将 `extras/workbench/maintenance.py` 放在主程序和 CLI 旁，确认 PATH 有 Python 3.11 以上的 pythonw.exe 和 Tk。点击「立即备份」或在该目录运行 `python -I -B maintenance.py --backup`。快照存放在 `%LOCALAPPDATA%/PecoFence/WorkbenchBackups`，包含程序、导出配置、脚本、本地记录和可用的计时数据。备份未加密，可能含私人信息，切勿公开上传。工作目录中的论文、笔记和文档原件请另行备份。
@@ -47,7 +56,7 @@
 
 ## 组件内部页面
 
-`extras/workbench` 是给已有 DeskPlan 脚本使用的扩展。把 `tabs.py`、`insights.py`、`countdown.py` 和 `clip-history.ps1` 放在 `panel.py`、`store.py`、`agenda.py` 和 `editor.py` 旁边，让原有三个启动命令通过 `runpy.run_module('tabs', run_name='__main__', alter_sys=True)` 启动，保留原有解释器、导入目录和 today、clock、focus 参数。个人任务库和路径配置不在本仓库内。
+`extras/workbench` 是给已有 DeskPlan 脚本使用的扩展。把 `tabs.py`、`insights.py`、`headlines.py`、`countdown.py` 和 `clip-history.ps1` 放在 `panel.py`、`store.py`、`agenda.py` 和 `editor.py` 旁边，让原有三个启动命令通过 `runpy.run_module('tabs', run_name='__main__', alter_sys=True)` 启动，保留原有解释器、导入目录和 today、clock、focus 参数。个人任务库和路径配置不在本仓库内。
 
 - 今日日程保留原来的任务编辑。近期截止汇总今天至第六天的未完成任务到期日和当前规划明确的截止日，排除仅有计划日的事项。倒计时还可以添加独立的本地日期，保存到 DeskPlan 数据目录的 `countdowns.json`，点击两次移除。
 - 时间轴按开始时间排列有时间的事项，显示当前时间和距离下个事项的分钟数。无明确时间的任务保留在今天页。

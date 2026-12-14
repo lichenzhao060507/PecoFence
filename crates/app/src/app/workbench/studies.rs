@@ -175,9 +175,13 @@ impl App {
         if !(opts.papers && opts.recent) {
             return;
         }
+        let first = self.workbench.extra.read_papers.insert(paper_id(path));
         remember(&mut self.workbench.extra.reading, path.to_string());
         self.save_library();
         self.refresh_collections(true);
+        if first {
+            self.refresh_all();
+        }
     }
 }
 #[test]
@@ -227,4 +231,21 @@ fn workspace_scene_visibility_and_tags() {
             "{scene}"
         );
     }
+}
+
+pub(super) fn paper_id(path: &str) -> String {
+    let p = Path::new(path);
+    key(&source(path)
+        .join(p.file_stem().unwrap_or_default())
+        .to_string_lossy())
+}
+impl Library {
+    pub(in crate::app) fn unread(&self, p: &str) -> bool {
+        !self.extra.read_papers.contains(&paper_id(p))
+    }
+}
+#[test]
+fn workspace_paper_status() {
+    assert_eq!(paper_id("D:/One/PDF/A.pdf"), paper_id("d:/one/a.md"));
+    assert_ne!(paper_id("D:/One/a.pdf"), paper_id("D:/Two/a.pdf"));
 }

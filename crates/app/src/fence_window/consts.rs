@@ -203,4 +203,4 @@ pub(super) const LOCK_PULSE_LOW: f32 = 0.4;
 pub(super) const ENTRANCE_SCALE: f32 = 0.97;
 /// Distance (DIPs) the incoming tab content slides from the side of the new tab. Fluent
 /// publishes no figure for page-refresh slides; fences are small, so this stays short.
-pub(super) const TAB_SLIDE_DIP: f32 = 24.0;
+pub(super) const TAB_SLIDE_DIP: f32 = 12.0;

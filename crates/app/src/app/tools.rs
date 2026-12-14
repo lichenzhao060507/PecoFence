@@ -497,12 +497,21 @@ impl App {
             }
             _ => ScriptRowView::plain(&text),
         };
+        let caption = if matches!(outcome, Outcome::Done(_))
+            && self.state.config.settings.workbench.header_activity
+        {
+            self.state
+                .fence(id)
+                .and_then(|f| workbench_caption(&f.title, &text))
+        } else {
+            None
+        };
         ScriptView {
             rows,
             footer: status,
             footer_short: short,
             quiet: false,
-            caption: None,
+            caption,
         }
     }
 
@@ -1641,4 +1650,31 @@ impl App {
             w.set_note(self.state.note_text(fence).map(str::to_string));
         }
     }
+}
+
+// Opt-in hidden script row, never reuse task names or clipboard rows as a caption.
+fn workbench_caption(title: &str, text: &str) -> Option<String> {
+    let summary = text
+        .lines()
+        .last()?
+        .strip_prefix("@summary ")?
+        .strip_suffix(" | hidden=true")?
+        .trim();
+    if summary.is_empty()
+        || summary.chars().count() > 52
+        || summary.contains('|')
+        || summary.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(format!("{title}　{summary}"))
+}
+#[test]
+fn workspace_widget_caption() {
+    assert_eq!(
+        workbench_caption("番茄钟", "rows\n@summary 18:32 · 今日 3 次 | hidden=true").as_deref(),
+        Some("番茄钟　18:32 · 今日 3 次")
+    );
+    assert!(workbench_caption("标题", "private note").is_none());
+    assert!(workbench_caption("标题", "@summary  | hidden=true").is_none());
 }

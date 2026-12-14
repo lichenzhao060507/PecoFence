@@ -599,6 +599,7 @@ impl BackdropSets {
 /// One item as shown in a fence.
 #[derive(Clone, Debug)]
 pub struct ItemView {
+    pub paper_unread: Option<bool>,
     pub tag: Option<[u8; 3]>,
     pub caption: Option<String>,
     pub detail: Option<String>,
@@ -722,6 +723,7 @@ impl ItemView {
             name,
             is_folder,
             icon_key,
+            paper_unread: None,
             tag: None,
             caption: None,
             detail: None,

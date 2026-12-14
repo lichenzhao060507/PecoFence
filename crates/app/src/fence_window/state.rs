@@ -1676,10 +1676,16 @@ impl HeaderActivity {
             }
             modified = modified.max(item.mtime);
         }
-        Self {
-            day,
-            suffix: Self::format(added, modified, day),
-        }
+        let suffix = if items.iter().any(|it| it.paper_unread.is_some()) {
+            let unread = items
+                .iter()
+                .filter(|it| it.paper_unread == Some(true))
+                .count();
+            format!("  今日新增 {added}  ·  未读 {unread}")
+        } else {
+            Self::format(added, modified, day)
+        };
+        Self { day, suffix }
     }
     fn format(added: usize, modified: i64, day: Option<(i32, u8, u8)>) -> String {
         let mut text = String::new();
