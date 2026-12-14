@@ -72,7 +72,88 @@ fn monitor_id(gdi_name: &str, target: Option<&monitors::DisplayTarget>) -> Strin
     }
 }
 
+// Give a short row exactly what it needs. Two long rows split the remaining
+// work area and retain the script renderer's normal scrolling.
+fn widget_rows(top: i32, bottom: i32, available: i32) -> (i32, i32) {
+    let first = top.min(available - bottom.min(available / 2));
+    (first, bottom.min(available - first))
+}
+
+#[test]
+fn workspace_widget_rows_follow_content() {
+    assert_eq!(widget_rows(356, 224, 816), (356, 224));
+    assert_eq!(widget_rows(980, 116, 816), (700, 116));
+    assert_eq!(widget_rows(116, 980, 816), (116, 700));
+    assert_eq!(widget_rows(980, 980, 817), (409, 408));
+    assert_eq!(widget_rows(980, 0, 816), (816, 0));
+}
+
 impl App {
+    /// Reflow the two mirror rows from their saved anchors, never from the
+    /// previous frame. Measurements are temporary, not a layout edit.
+    fn fit_mirror_rows(&self, id: FenceId) {
+        let Some(anchor) = self.state.fence(id) else {
+            return;
+        };
+        let mut panels = Vec::new();
+        for &alias in self.state.config.settings.workbench.mirror_sources.keys() {
+            let Some(f) = self.state.fence(alias) else {
+                continue;
+            };
+            if f.geometry.monitor != anchor.geometry.monitor
+                || self.state.mirror_owner(alias).is_none()
+            {
+                continue;
+            }
+            let Some(w) = self.fences.get(&alias) else {
+                continue;
+            };
+            if w.move_pending() || w.rolling() || w.zoom_busy() {
+                return;
+            }
+            let r = w.rect();
+            let height = if w.rests_rolled() {
+                r.bottom - r.top
+            } else {
+                w.widget_height_px(true).unwrap_or(r.bottom - r.top)
+            };
+            panels.push((self.state.fence_px_rect(f).top, w, r, height));
+        }
+        let Some(&(y, first, rect, _)) = panels.iter().min_by_key(|p| p.0) else {
+            return;
+        };
+        let Some(work) = self.work_area_at(rect.left, rect.top) else {
+            return;
+        };
+        let gap = (12 * first.dpi() as i32 + 48) / 96;
+        let mut heights = [0; 2];
+        for &(row, _, _, h) in &panels {
+            let i = usize::from(row > y + 1);
+            heights[i] = heights[i].max(h);
+        }
+        let available = work.bottom - rect.top - gap * if heights[1] > 0 { 2 } else { 1 };
+        if available <= 0 {
+            return;
+        }
+        let (upper, lower) = widget_rows(heights[0], heights[1], available);
+        for (row, w, mut r, h) in panels {
+            let (top, limit) = if row > y + 1 {
+                (rect.top + upper + gap, lower)
+            } else {
+                (rect.top, upper)
+            };
+            let height = h.min(limit);
+            if r.top != top || r.bottom != top + height {
+                r.top = top;
+                r.bottom = top + height;
+                if !w.rests_rolled() {
+                    w.set_expanded_height_px(height);
+                }
+                w.set_bounds(r);
+            }
+        }
+    }
+
     /// Creates/destroys/updates fence windows to match the state.
     pub(super) fn sync_fence_windows(&mut self) {
         // Portal folders are re-read by their watchers / on_fs_changed / startup, not here:
@@ -802,6 +883,20 @@ impl App {
         };
         // A fence without auto height still grows once to show a new left tab column (taken
         // on every pass, so a request left by an auto-height fence does not fire later).
+        let mirror = self.state.mirror_owner(id).is_some();
+        if !room && let Some(h) = w.widget_height_px(mirror) {
+            if mirror {
+                self.fit_mirror_rows(id);
+            } else if w.rests_rolled() {
+                w.set_expanded_height_px(h);
+            } else {
+                let r = w.rect();
+                if r.bottom - r.top != h {
+                    w.apply_height(h, false);
+                }
+            }
+            return;
+        }
         let rail = w.take_rail_growth_px();
         let Some(mut h) = w.auto_height_px().or(rail) else {
             return;

@@ -111,9 +111,20 @@ impl App {
         let action = action.filter(|_| !filtered);
         // The count belongs to a single title; in a tab strip the tab shows the name only.
         // Keep the special "N+" pill only when the result was actually truncated.
-        let count = count
-            .filter(|c| c.ends_with('+') && active == host && self.state.tabs_of(host).len() <= 1);
-        w.set_count_tip(count.as_ref().and_then(|_| self.smart_count_tip(f)));
+        let (count, tip) = count
+            .filter(|_| !filtered && active == host && self.state.tabs_of(host).len() <= 1)
+            .map(|total| {
+                let shown = self.shown_count(f).to_string();
+                (
+                    Some(format!("{shown}+")),
+                    Some(pecofence_core::i18n::format(
+                        "显示最新的 {0} 个，共找到 {1} 个",
+                        &[shown, total.to_string()],
+                    )),
+                )
+            })
+            .unwrap_or_default();
+        w.set_count_tip(tip);
         w.set_status_view(empty, action, count);
         w.set_filtered(filtered);
         // The tag's count follows what the fence shows (files come and go).

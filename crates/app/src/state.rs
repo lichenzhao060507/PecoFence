@@ -3005,11 +3005,12 @@ impl AppState {
             return false;
         }
         let old_items = self.evict_portal_members(id);
+        let mut seen = std::collections::HashSet::with_capacity(entries.len());
         let mut ids = Vec::with_capacity(entries.len());
         let mut new_items = Vec::with_capacity(entries.len());
         for (entry, name) in entries {
             let item = runtime_item(entry, Some(name));
-            if ids.contains(&item.id) {
+            if !seen.insert(item.id) {
                 continue;
             }
             new_items.push(item.clone());

@@ -730,7 +730,7 @@ pub(super) fn on_timer_clock(h: &HandlerCtx) -> Option<isize> {
                 && v.compact_w_px() != window::window_rect_size(v.hwnd).0
             {
                 tracing::debug!(fence = %h.fence_id, "clock: the rolled row takes the new time's width");
-                h.queue.push(Command::RolledWidthStale(h.fence_id));
+                h.queue.push(Command::ContentSizeStale(h.fence_id));
             }
         }
         v.arm_clock();

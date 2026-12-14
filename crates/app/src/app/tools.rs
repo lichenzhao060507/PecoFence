@@ -420,6 +420,7 @@ impl App {
                 {
                     w.set_script(Some(ScriptView {
                         rows: view.rows.first().cloned().into_iter().collect(),
+                        fit_content: view.fit_content,
                         caption: view.caption.clone(),
                         ..Default::default()
                     }));
@@ -490,6 +491,7 @@ impl App {
                 .filter(|_| self.state.config.settings.workbench.header_activity)
                 .and_then(|f| workbench_caption(&f.title, text));
             return ScriptView {
+                fit_content: !text.contains("读取中… |"),
                 rows: ScriptRowView::from_output(text),
                 caption,
                 ..Default::default()

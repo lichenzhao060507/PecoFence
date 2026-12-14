@@ -491,15 +491,12 @@ impl App {
             } else {
                 read_folders(&spec)
             };
-            if spec.template.as_deref() == Some("papers") {
-                papers::select(&mut entries);
+            match spec.template.as_deref() {
+                Some("papers") => papers::select(&mut entries),
+                Some("allDrives") => entries.sort_by_key(|e| std::cmp::Reverse(e.size)),
+                _ => entries.sort_by_key(|e| std::cmp::Reverse(e.mtime)),
             }
             let kept = entries.len();
-            if spec.template.as_deref() == Some("allDrives") {
-                entries.sort_by_key(|e| std::cmp::Reverse(e.size));
-            } else {
-                entries.sort_by_key(|e| std::cmp::Reverse(e.mtime));
-            }
             entries.truncate(limit);
             Found {
                 entries,
@@ -1449,30 +1446,11 @@ impl App {
         }
     }
 
-    /// What the infotip of smart fence `f`'s count says when the count ends with a "+": how
-    /// many files the fence shows (the newest, up to its limit) and how many the search found.
-    /// None when the fence shows all it found, is filtered, or is no smart fence.
-    pub(super) fn smart_count_tip(&self, f: &pecofence_core::Fence) -> Option<String> {
-        let spec = f.smart.as_ref()?;
-        let run = self.smart.runs.get(&f.id)?;
-        let found =
-            matches!(run.source, SmartSource::Everything | SmartSource::Folder) && !run.missing;
-        (found && run.total > spec.limit && self.fence_filter(f.id).is_none()).then(|| {
-            pecofence_core::i18n::format(
-                "显示最新的 {0} 个，共找到 {1} 个",
-                &[self.shown_count(f).to_string(), run.total.to_string()],
-            )
-        })
-    }
-
-    /// Smart fence `id`'s empty-state text, the label of the row under it that starts or
-    /// installs Everything (only while the fence waits for Everything) and the count after
-    /// its name: the files it shows (after a filter), with a "+" when the limit cut the
-    /// results. None for other fences.
+    /// Empty state, recovery action and total only when the limit cut the results.
     pub(super) fn smart_view(
         &self,
         f: &pecofence_core::Fence,
-    ) -> (Option<&'static str>, Option<&'static str>, Option<String>) {
+    ) -> (Option<&'static str>, Option<&'static str>, Option<u32>) {
         let Some(spec) = f.smart.as_ref() else {
             return (None, None, None);
         };
@@ -1534,12 +1512,9 @@ impl App {
         });
         let found = matches!(source, SmartSource::Everything | SmartSource::Folder)
             && !run.is_some_and(|r| r.missing);
-        let count = found.then(|| {
-            let shown = self.shown_count(f);
-            let cut =
-                run.is_some_and(|r| r.total > spec.limit) && self.fence_filter(f.id).is_none();
-            format!("{shown}{}", if cut { "+" } else { "" })
-        });
+        let count = run
+            .filter(|r| found && r.total > spec.limit)
+            .map(|r| r.total);
         // While winget installs Everything the row is away: a second click starts nothing.
         let action = (source == SmartSource::NeedsEverything && !self.everything_installing)
             .then(everything_action_label);
@@ -1578,7 +1553,7 @@ impl App {
             "folders": spec.folders,
             "source": run.map_or("waiting", |r| r.source.as_str()),
             "total": run.map_or(0, |r| r.total),
-            "shown": self.state.fence(id).map_or(0, |f| self.state.items_of(f).len()),
+            "shown": self.state.fence(id).map_or(0, |f| self.state.unsorted_items_of(f).len()),
             "query": run.map(|r| r.query.clone()).filter(|q| !q.is_empty()),
         }))
     }

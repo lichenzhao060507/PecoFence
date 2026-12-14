@@ -1226,7 +1226,7 @@ fn not_recorded(cmd: &Command) -> bool {
             | Command::FadeOutDone(_)
             | Command::ToolShownChanged
             | Command::SettingsActivated
-            | Command::RolledWidthStale(_)
+            | Command::ContentSizeStale(_)
             | Command::FenceInkChanged { .. }
             | Command::ScriptPicturesReady { .. }
             // A web plugin's page asks for these, not the user: every `pf.*` call, its
@@ -4235,7 +4235,7 @@ impl App {
                 self.apply_auto_height(fence);
             }
             Command::ToggleRollUp(fence) => self.toggle_roll(fence),
-            Command::RolledWidthStale(fence) => self.apply_auto_height(fence),
+            Command::ContentSizeStale(fence) => self.apply_auto_height(fence),
             Command::FitToContent(fence) => {
                 self.fit_to_content_by_user(fence, "bottom edge double-click")
             }

@@ -117,6 +117,8 @@ class Pages(host.Panel):
                 self.caption = None
                 self.frames.clear()
             # Reuse only stable first pages, keeping their action map with the text.
+            if self.last and time.time() - self.last[1] >= 300:
+                self.last = None
             if self.kind != 'focus' or self.page or self.last or time.time() < self.until:
                 return self.render()
             if self.tab not in self.frames or not self.caption:

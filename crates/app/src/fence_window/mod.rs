@@ -764,6 +764,7 @@ impl ItemView {
 /// name, update time or what went wrong).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ScriptView {
+    pub fit_content: bool,
     pub rows: Vec<ScriptRowView>,
     pub footer: String,
     /// The footer without the script's name (the status alone), shown when the whole line

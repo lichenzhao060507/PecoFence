@@ -1146,7 +1146,7 @@ impl FenceViewState {
         // name changes; a roll still in flight does it when it lands).
         if std::mem::take(&mut self.compact_hold) && self.compacts() {
             tracing::debug!(fence = %self.fence_id, reason, "rolled row narrows to its title");
-            self.queue.push(Command::RolledWidthStale(self.fence_id));
+            self.queue.push(Command::ContentSizeStale(self.fence_id));
         }
     }
 

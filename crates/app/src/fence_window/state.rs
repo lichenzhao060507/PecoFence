@@ -447,6 +447,7 @@ pub struct FenceViewState {
     pub(super) script_wanted: Option<(FenceId, u32, Vec<String>)>,
     pub(super) script_serial: u32,
     /// How the rows of the script scroll, as last drawn (the offset is `scroll_y`).
+    pub(super) widget_height: Option<i32>,
     pub(super) script_scroll: ScriptScrollState,
     /// The glide running was started by a script following a line: its end does not light up
     /// the scrollbar.

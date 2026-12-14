@@ -5375,6 +5375,8 @@ pub struct ScriptScroll<'a> {
 
 /// What [`FenceChrome::draw_script`] drew.
 pub struct ScriptDrawn {
+    /// Pinned rows and body before rounding the scroll range to a line boundary.
+    pub natural_h: f32,
     /// The clickable rows and cells, and their areas (only the part that shows).
     pub hits: Vec<ScriptHit>,
     /// The scrolling part, as drawn.
@@ -6054,6 +6056,7 @@ impl FenceChrome {
                 &secondary,
             );
             return Ok(ScriptDrawn {
+                natural_h: 0.0,
                 hits: Vec::new(),
                 band: ScriptBand {
                     top: 0.0,
@@ -6121,6 +6124,7 @@ impl FenceChrome {
                     // Too little room for the rows left: `draw_script` draws again with
                     // everything scrolling, so these are not drawn for nothing.
                     return Ok(ScriptDrawn {
+                        natural_h: 0.0,
                         hits: Vec::new(),
                         band: ScriptBand {
                             top: band_top,
@@ -6521,6 +6525,7 @@ impl FenceChrome {
         }
         // Rows taller than the band end on a line's top, as a note does: the first line top from
         // which the last row shows.
+        let natural_h = band_top + content;
         let band_h = (height - band_top).max(0.0);
         let over = content - band_h;
         let content = if over > 0.0 {
@@ -6544,6 +6549,7 @@ impl FenceChrome {
             draw_scrollbar(session, theme, &self.sort_glyph_format, width, bar)?;
         }
         Ok(ScriptDrawn {
+            natural_h,
             hits: clickable,
             band,
             row_step,

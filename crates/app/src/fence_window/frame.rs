@@ -432,6 +432,9 @@ impl FrameHandle {
             if let Some(rolled) = rolled_at_end {
                 v.rolled_up = rolled;
                 if v.script.is_some() {
+                    if !rolled && v.widget_height.is_some() {
+                        v.queue.push(Command::ContentSizeStale(v.fence_id));
+                    }
                     v.queue.push(Command::ToolShownChanged);
                 }
                 v.content_panel.visual.set_opacity(1.0);
@@ -460,7 +463,7 @@ impl FrameHandle {
                 }
                 // The pointer left while it rolled up at its full width (`compact_hold`).
                 if rolled && !v.compact_hold && v.compacts() && !v.compact_collapsed {
-                    v.queue.push(Command::RolledWidthStale(v.fence_id));
+                    v.queue.push(Command::ContentSizeStale(v.fence_id));
                 }
             }
             // The resting window gets a crop cut for its final rect (one crop + upload per

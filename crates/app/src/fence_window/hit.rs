@@ -927,7 +927,7 @@ impl FenceViewState {
     /// at its top when the title row is at the bottom: the room on the side the fence grows
     /// into, with 向上展开 also only as far as the fences there can make room. The edge that stays
     /// put is the one measured from, so the cap does not grow as the fence does.
-    fn bounded_height_px(&self, desired: i32) -> i32 {
+    pub(super) fn bounded_height_px(&self, desired: i32) -> i32 {
         let rect = window::window_rect(self.hwnd);
         monitors::query(monitors::monitor_from_window(self.hwnd)).map_or(desired, |monitor| {
             let (above, below) = if self.expand_upward {

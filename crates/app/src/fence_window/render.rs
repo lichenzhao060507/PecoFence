@@ -2511,6 +2511,12 @@ impl FenceViewState {
             .into_iter()
             .map(|(row, cell, r)| (row, cell, [r.left, r.top, r.right, r.bottom]))
             .collect();
+        if script.fit_content && drawn.natural_h > 0.0 {
+            let h = self.title_h_px() + ((drawn.natural_h + 11.0) * scale).ceil() as i32;
+            if self.widget_height.replace(h) != Some(h) {
+                self.queue.push(Command::ContentSizeStale(self.fence_id));
+            }
+        }
         self.script_scroll.band_top = drawn.band.top;
         self.script_scroll.band_h = drawn.band.height;
         self.script_scroll.content_h = drawn.band.content;

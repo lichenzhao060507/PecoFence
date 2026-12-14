@@ -227,6 +227,7 @@ impl FenceWindow {
             script_rows: Vec::new(),
             script_hover: None,
             slider_drag: None,
+            widget_height: None,
             script_scroll: ScriptScrollState::default(),
             quiet_glide: false,
             script_images: Vec::new(),
@@ -2235,6 +2236,7 @@ impl FenceWindow {
         self.with_view(|v| {
             if v.script != script {
                 if script.is_none() {
+                    v.widget_height = None;
                     v.script_rows.clear();
                     v.script_hover = None;
                     v.slider_drag = None;
@@ -2269,7 +2271,7 @@ impl FenceWindow {
                     && v.compact_w_px() != window::window_rect_size(v.hwnd).0
                 {
                     tracing::debug!(fence = %v.fence_id, "plugin caption: the rolled row takes its width");
-                    v.queue.push(Command::RolledWidthStale(v.fence_id));
+                    v.queue.push(Command::ContentSizeStale(v.fence_id));
                 }
             }
         });
@@ -2786,6 +2788,17 @@ impl FenceWindow {
     /// Height the next expand targets, for a rolled window (leaves the window as it is).
     pub fn set_expanded_height_px(&self, height_px: i32) {
         self.with_view(|v| v.expanded_h_px = height_px);
+    }
+
+    /// Mirrors share the work area as a grid, so their limit is applied by the caller.
+    pub fn widget_height_px(&self, mirror: bool) -> Option<i32> {
+        let guard = self.view.borrow();
+        let v = guard.as_ref()?;
+        if !v.script.as_ref()?.fit_content || v.roll_anim.is_some() {
+            return None;
+        }
+        let h = v.widget_height?;
+        Some(if mirror { h } else { v.bounded_height_px(h) })
     }
 
     pub fn set_auto_height(&self, on: bool) {
