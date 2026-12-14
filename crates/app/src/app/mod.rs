@@ -173,7 +173,7 @@ const TIMER_DESKTOP_ID: usize = 51;
 /// Pushed back by every panel draw (`GPU_TRIM`): due once drawing has been quiet this long,
 /// and releases GPU scratch memory (`RenderStack::trim`).
 const TIMER_GPU_TRIM: usize = 54;
-const GPU_TRIM_IDLE_MS: u32 = 3_000;
+const GPU_TRIM_IDLE_MS: u32 = 30_000;
 /// Prepares the other virtual desktops' wallpapers once wallpaper signals have been quiet
 /// this long (every signal re-arms it), and finishes a prepared one.
 const TIMER_WALLPAPER_PREWARM: usize = 55;
@@ -200,7 +200,7 @@ const DEVICE_RETRY_FIRST_MS: u32 = 1_000;
 /// interaction touched (~28 MB after hours of use on a 4K PC), although an idle app touches
 /// ~3 MB.
 const TIMER_IDLE_TRIM: usize = 60;
-const IDLE_TRIM_MS: u32 = 30_000;
+const IDLE_TRIM_MS: u32 = 300_000;
 
 // No call into Windows per draw: the two only note the time (`QuietTimer`). Until they are
 // due, Windows' timers tick once a second and once in five seconds.

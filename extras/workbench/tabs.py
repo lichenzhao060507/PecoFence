@@ -1,9 +1,12 @@
 """Optional DeskPlan panel pages. The host retains its own paths and task editor."""
 import datetime as dt
 import json
-import os
+import base64
+import tempfile
+import atexit
+from functools import cache
+from snapshot import note, Watch, agenda_paths, daily as daily_note
 from pathlib import Path
-import re
 import subprocess
 import sys
 import time
@@ -11,7 +14,7 @@ import panel as host
 import insights
 import headlines
 from panel import A, B, G, O, S, V, btn, cell, esc, line
-from store import ROOT, ZONE, fields, get, lock, now, put, safe, when, changed
+from store import ROOT, ZONE, get, lock, now, put, when, changed
 
 HERE = Path(__file__).resolve().parent
 PAGES = {
@@ -21,6 +24,11 @@ PAGES = {
 }
 
 
+# One panel per stream. Only read-side functions are cached.
+host.tasks, host.plan, host.rows = map(cache, (host.tasks, host.plan, host.rows))
+
+
+@cache
 def deadlines(today):
     result, bad = [], 0
     seen = set()
@@ -33,25 +41,24 @@ def deadlines(today):
             return
         seen.add((day, path))
         result.append((day, stamp, str(title), path))
-    for folder in ['TaskNotes/Tasks', 'TaskNotes/循环任务']:
-        for path in (ROOT / folder).rglob('*.md'):
-            try:
-                m = fields(safe(path))
-                if m.get('status') in ('done','cancelled','canceled','archived','completed') or 'archived' in (m.get('tags') or []):
-                    continue
-                due = m.get('due')
-                if not due:
-                    continue
-                if m.get('recurrence') and any(when(d)[0] == when(due)[0] for k in ('complete_instances','skipped_instances') for d in (m.get(k) or [])):
-                    continue
-                add(due, m.get('title') or path.stem, path)
-            except Exception:
-                bad += 1
+    for path in agenda_paths(ROOT):
+        try:
+            m = note(path)[0]
+            if m.get('status') in ('done','cancelled','canceled','archived','completed') or 'archived' in (m.get('tags') or []):
+                continue
+            due = m.get('due')
+            if not due:
+                continue
+            if m.get('recurrence') and any(when(d)[0] == when(due)[0] for k in ('complete_instances','skipped_instances') for d in (m.get(k) or [])):
+                continue
+            add(due, m.get('title') or path.stem, path)
+        except Exception:
+            bad += 1
     try:
         for _, path in host.plan():
             if not path or path.name == '现在.md':
                 continue
-            m = fields(safe(path))
+            m = note(path)[0]
             if str(m.get('状态','')) in ('已完成','完成','已取消','已归档','放弃','等结果','已结束'):
                 continue
             add(m.get('截止'), m.get('title') or path.stem, path)
@@ -72,8 +79,7 @@ def totals(log, day):
 
 
 def clipboard(op, item=''):
-    ps = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
-    proc = subprocess.run([str(ps), '-NoProfile','-NonInteractive','-File',str(HERE/'clip-history.ps1'),op],
+    proc = subprocess.run([str(HERE/'clip-history.exe'),op],
                           input=(item+'\n').encode('utf8'),capture_output=True,
                           creationflags=subprocess.CREATE_NO_WINDOW,timeout=9,check=True)
     return json.loads(proc.stdout.decode('utf-8-sig'))
@@ -84,13 +90,25 @@ class Pages(host.Panel):
         super().__init__(kind)
         self.section = 'home'
         self.last_clip = []
+        self.pictures = None
+        self.caption = None
+        self.watch = None
+        if kind != 'clock':
+            self.watch = Watch(ROOT)
+            atexit.register(self.watch.close)
         self.hide_at = 0
         self.remove_confirm = None
 
     def show(self):
         self.actions = {}
+        if self.watch and self.watch.changed(now().date()):
+            for read in (host.tasks, host.plan, host.rows, daily_note, deadlines, note, agenda_paths):
+                if hasattr(read, 'cache_clear'):
+                    read.cache_clear()
+            self.caption = None
         if self.section=='clip' and time.time()>=self.hide_at:
-            self.last_clip = []
+            self.until = 0
+            self.clear_clips()
             self.section = 'home'
         if self.section=='home':
             out = getattr(self,self.kind)()
@@ -124,7 +142,10 @@ class Pages(host.Panel):
             out.insert(0,cell(self.notice,'',O,'bold=true'))
         result = [nav,' | pane='+self.section+' hidden=true','---']+out[:287]
         try:
-            summary = self.summary()
+            minute = now().replace(second=0, microsecond=0)
+            if self.kind=='clock' or not self.caption or self.caption[0]!=minute:
+                self.caption = minute, self.summary()
+            summary = self.caption[1]
         except Exception:
             # An inaccessible task source must not disable panel actions.
             summary = ''
@@ -137,34 +158,36 @@ class Pages(host.Panel):
         day = current.date()
         iso = day.isoformat()
         if self.kind=='clock':
-            state = get('timer.json',host.timer_default())
-            count = totals(get('sessions.json',[]),day)[day][1]
+            if hasattr(self,'timer_state'):
+                state, count = self.timer_state, self.timer_count
+            else:
+                state = get('timer.json',host.timer_default())
+                count = totals(get('sessions.json',[]),day)[day][1]
             return headlines.timer_caption(state,host.elapsed(state,time.time()),count)
         if self.kind=='focus':
             entries = {}
             for _,path in host.plan():
                 if path and path.name!='现在.md':
-                    m = fields(safe(path))
+                    m = note(path)[0]
                     entries[path] = (m.get('状态',''),when(m.get('截止'))[0])
             for _,_,_,path,_ in host.tasks()[0]:
-                m = fields(safe(path))
+                m = note(path)[0]
                 entries[path] = (m.get('status',''),when(m.get('due'))[0])
             return headlines.focus_caption(entries.values(),day)
         rows,errors,daily = host.rows(ROOT,day)
-        done = headlines.done_boxes(safe(daily).read_text(encoding='utf-8-sig'),iso) if daily.is_file() else 0
-        for folder in ('TaskNotes/Tasks','TaskNotes/循环任务'):
-            for path in (ROOT/folder).rglob('*.md'):
-                try:
-                    m=fields(safe(path))
-                    if 'archived' in (m.get('tags') or []):
-                        continue
-                    if m.get('recurrence'):
-                        done += any(when(x)[0]==iso for x in m.get('complete_instances') or [])
-                    elif m.get('status') in ('done','completed'):
-                        dates=[when(m.get(k))[0] for k in ('scheduled','due')]
-                        done += iso in dates or (not any(dates) and when(m.get('completedDate'))[0]==iso)
-                except Exception:
-                    errors+=1
+        done = headlines.done_boxes(daily_note(daily)[0],iso) if daily.is_file() else 0
+        for path in agenda_paths(ROOT):
+            try:
+                m=note(path)[0]
+                if 'archived' in (m.get('tags') or []):
+                    continue
+                if m.get('recurrence'):
+                    done += any(when(x)[0]==iso for x in m.get('complete_instances') or [])
+                elif m.get('status') in ('done','completed'):
+                    dates=[when(m.get(k))[0] for k in ('scheduled','due')]
+                    done += iso in dates or (not any(dates) and when(m.get('completedDate'))[0]==iso)
+            except Exception:
+                errors+=1
         return headlines.day_caption(rows,done,current)+('  *' if errors else '')
 
     def file_dates(self,ahead):
@@ -187,8 +210,7 @@ class Pages(host.Panel):
                 tip = f'{day.isoformat()}  {elapsed_text(secs)}  {n} 个番茄'
                 cells.append(cell(('■ ' if secs else '· ')+label,'',color,f'fill=true bold=true tooltip="{tip}"'))
             out.append(line(*cells))
-        return out+['---',line(*(cell(t,'',c,'fill=true') for t,c in zip(('无','<30 分','30+ 分','60+ 分','120+ 分'),colors))),
-                    cell('按结束日统计，悬停查看时长。','',S)]
+        return out+['---',line(*(cell(t,'',c,'fill=true') for t,c in zip(('无','<30 分','30+ 分','60+ 分','120+ 分'),colors)))]
 
     def stats(self):
         today = now().date()
@@ -205,11 +227,12 @@ class Pages(host.Panel):
             out.append(line(cell(label,'',A if date==today else S,'width=60'),
                             cell('━'*units if units else '·','',B,'fill=true'),
                             cell(elapsed_text(secs),'',G),cell(f'{n} 个','',S)))
-        return out+['---',cell('按结束日统计已记录的专注和正计时，不含休息。','',S)]
+        return out
 
     def dates(self):
         today = now().date()
         dates, bad = deadlines(today)
+        dates = list(dates)
         out = []
         if self.section=='due':
             files=self.file_dates(6)
@@ -241,47 +264,63 @@ class Pages(host.Panel):
             out.append(line(*cells))
         if bad:
             out.append(cell(f'{bad} 个来源暂不可用','',O))
-        out+=['---',cell('点击任务打开来源。文件日期可在右键备注中修改。','',S)]
         return out
 
-    def load_clips(self,op):
+    def clear_clips(self):
         self.last_clip = []
-        self.hide_at = time.time()+45
+        if self.pictures:
+            self.pictures.cleanup()
+            self.pictures = None
+
+    def load_clips(self):
+        self.clear_clips()
+        self.notice = ''
         try:
-            data = clipboard(op)
-            if data.get('status')=='Success':
-                self.last_clip = data.get('entries') or []
-                self.tell('只显示部分文字，请留意屏幕隐私。' if op=='preview' else '点一行重新复制，45 秒后自动收起。',45)
+            data = clipboard('preview')
+            if data['status']=='Success':
+                for i, item in enumerate(data.get('entries') or []):
+                    blob = item.pop('thumb', None)
+                    if blob:
+                        if not self.pictures:
+                            self.pictures = tempfile.TemporaryDirectory(prefix='PecoPreview-',ignore_cleanup_errors=True)
+                        path = Path(self.pictures.name) / f'{i}.png'
+                        path.write_bytes(base64.b64decode(blob,validate=True))
+                        item['path'] = path
+                    self.last_clip.append(item)
             else:
-                self.tell('系统历史不可用，请检查 Windows 剪贴板历史开关。',45)
+                self.notice = '系统历史不可用，请检查 Windows 剪贴板历史开关。'
         except Exception:
-            self.tell('暂时无法读取系统历史，请稍后刷新。',45)
+            self.notice = '暂时无法读取系统历史，请稍后刷新。'
+        self.hide_at = self.until = time.time()+45
 
     def clips(self):
-        out = [line(cell('Windows 历史','',V,'fill=true'),btn('短预览','preview'),btn('刷新','reload'),btn('收起','page-home',False,S))]
-        for i,rec in enumerate(self.last_clip,1):
-            label={'text':'文本','image':'图片'}.get(rec.get('format'),'其他')
-            text=esc(rec.get('sample',''))
-            out.append(line(cell(str(i).zfill(2),'',S,'width=34'),cell(label+('  '+text+'…' if text else ''),self.key('recopy',rec['id']),G,'fill=true'),cell(esc(rec['stamp']),'',B)))
-        if not self.last_clip:
+        out = [line(cell(f'剪贴板  {len(self.last_clip)}','',V,'fill=true'),btn('刷新','reload'),btn('收起','page-home',False,S))]
+        for rec in self.last_clip:
+            key = self.key('recopy',rec['id'])
+            preview = []
+            if 'path' in rec:
+                preview.append(cell('',key,G,f'image="{rec["path"]}" width=116 height=64'))
+            label = esc(rec.get('sample') or '') or '空白内容'
+            out.append(line(*preview,cell(label,key,G,'fill=true tooltip="'+label+'"'),cell(esc(rec['stamp']),key,B)))
+        if not self.last_clip and not self.notice:
             out.append(cell('暂无可显示的条目。','',S))
         return out
 
     def handle(self,act):
         if act.startswith('page-') and act[5:] in dict(PAGES[self.kind]):
             self.section=act[5:]
-            self.last_clip=[]
+            self.clear_clips()
             self.until=0
             if self.section=='clip':
-                self.load_clips('list')
+                self.load_clips()
             return
         if act=='detail' and self.kind=='clock':
             self.section='home'
             self.history=True
             return
         if self.section=='clip':
-            if act in ('preview','reload'):
-                self.load_clips('preview' if act=='preview' else 'list')
+            if act=='reload':
+                self.load_clips()
             elif act in self.actions and self.actions[act][0]=='recopy':
                 _,args=self.actions[act]
                 try:
@@ -289,7 +328,7 @@ class Pages(host.Panel):
                 except Exception:
                     success=False
                 self.section='home'
-                self.last_clip=[]
+                self.clear_clips()
                 self.tell('已复制到剪贴板' if success else '条目已变化或不可用，请刷新。')
             return
         if self.section=='count' and act=='newDate':
@@ -308,7 +347,14 @@ class Pages(host.Panel):
                 self.remove_confirm=(key,time.time()+6)
                 self.tell('再次点击确认移除',6)
             return
-        super().handle(act)
+        if self.watch and act=='refresh':
+            self.watch.version = None
+        try:
+            super().handle(act)
+        except Exception:
+            if self.watch:
+                self.watch.version = None
+            raise
 
 
 if __name__=='__main__':

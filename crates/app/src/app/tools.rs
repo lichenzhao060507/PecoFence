@@ -27,6 +27,7 @@ pub(super) struct ScriptRuns {
     /// not this one's) and the process.
     streams: HashMap<FenceId, (String, u64, crate::scripts::Stream)>,
     next_stream: u64,
+    clipboard_window: Option<FenceId>,
     /// The runs PecoFence started by itself (the interval came round) and when: their footer
     /// goes on showing the last run's time until the run has taken [`QUIET_RUN`], so a
     /// script that answers at once does not make the footer blink at every run.
@@ -93,6 +94,7 @@ impl Default for ScriptRuns {
         let (tx, rx) = std::sync::mpsc::channel();
         Self {
             last: HashMap::new(),
+            clipboard_window: None,
             running: HashMap::new(),
             due: HashMap::new(),
             pending: HashMap::new(),
@@ -245,6 +247,7 @@ impl App {
             Outcome::NotStarted(_) => "notStarted",
         });
         let output = last.and_then(|(o, _)| match o {
+            Outcome::Done(t) if clipboard_screen(t) => None,
             Outcome::Done(t) => Some(t.clone()),
             // As before the two were kept apart: the error text of a run that printed nothing.
             Outcome::Failed { text, error, .. } => {
@@ -368,15 +371,17 @@ impl App {
 
     /// Note text / clock for the fence `host`'s window shows.
     pub(super) fn push_tool_view(&self, host: FenceId) {
-        self.push_single_tool_view(host);
+        // Parse the owner's structured output once, even with several mirrors.
+        let mut prepared = None;
+        self.push_single_tool_view(host, &mut prepared);
         for (&mirror, &owner) in &self.state.config.settings.workbench.mirror_sources {
             if owner == host && self.state.mirror_owner(mirror) == Some(host) {
-                self.push_single_tool_view(mirror);
+                self.push_single_tool_view(mirror, &mut prepared);
             }
         }
     }
 
-    fn push_single_tool_view(&self, host: FenceId) {
+    fn push_single_tool_view(&self, host: FenceId, prepared: &mut Option<(FenceId, ScriptView)>) {
         let Some(w) = self.fences.get(&host) else {
             return;
         };
@@ -397,7 +402,40 @@ impl App {
             None => {
                 w.set_web(None);
                 w.set_plugin_drop(self.plugin_takes_drops(shown));
-                w.set_script((tool == Some(FenceTool::Script)).then(|| self.script_view(shown)));
+                if tool != Some(FenceTool::Script) {
+                    w.set_script(None);
+                    return;
+                }
+                let mut view = if let Some((id, view)) = prepared.as_ref()
+                    && *id == shown
+                {
+                    view.clone()
+                } else {
+                    let v = self.script_view(shown);
+                    if self.state.config.settings.workbench.mirror_widgets
+                        && host == shown
+                        && self
+                            .state
+                            .config
+                            .settings
+                            .workbench
+                            .mirror_sources
+                            .values()
+                            .any(|id| *id == shown)
+                    {
+                        *prepared = Some((shown, v.clone()));
+                    }
+                    v
+                };
+                // Keep navigation in row zero, never project preview content onto the other display.
+                if self.script_runs.clipboard_window != Some(host)
+                    && matches!(self.script_runs.last.get(&shown),Some((Outcome::Done(t),_)) if clipboard_screen(t))
+                {
+                    view.rows.truncate(1);
+                    view.footer.clear();
+                    view.footer_short.clear();
+                }
+                w.set_script(Some(view));
             }
         }
     }
@@ -508,19 +546,19 @@ impl App {
             }
             _ => ScriptRowView::plain(&text),
         };
-        let caption = if matches!(outcome, Outcome::Done(_))
-            && self.state.config.settings.workbench.header_activity
-        {
-            self.state
-                .fence(id)
-                .and_then(|f| workbench_caption(&f.title, &text))
-        } else {
-            None
-        };
+        let custom = matches!(outcome, Outcome::Done(_))
+            && (text.lines().any(|l| l.starts_with(" | pane=")) || text.contains("@summary "));
+        let caption = (custom && self.state.config.settings.workbench.header_activity)
+            .then(|| {
+                self.state
+                    .fence(id)
+                    .and_then(|f| workbench_caption(&f.title, &text))
+            })
+            .flatten();
         ScriptView {
             rows,
-            footer: status,
-            footer_short: short,
+            footer: if custom { String::new() } else { status },
+            footer_short: if custom { String::new() } else { short },
             quiet: false,
             caption,
         }
@@ -1147,10 +1185,17 @@ impl App {
         };
         // Both windows interpret exactly the owner's last published rows and send
         // one action to its running stream, including timer and completion commands.
+        let clicked_window = fence;
         let fence = self.state.mirror_owner(fence).unwrap_or(fence);
         let Some((Outcome::Done(text), at)) = self.script_runs.last.get(&fence).cloned() else {
             return;
         };
+        if index > 0
+            && clipboard_screen(&text)
+            && self.script_runs.clipboard_window != Some(clicked_window)
+        {
+            return;
+        }
         let mut row = match parse(&text).into_iter().nth(index) {
             Some(ScriptLine::Row(row)) => row,
             Some(ScriptLine::Cells(cells)) => match cells.into_iter().nth(cell) {
@@ -1305,6 +1350,12 @@ impl App {
                 }
             }
             Some(RowAction::Script(action)) => {
+                if action == "page-clip" {
+                    self.script_runs.clipboard_window = Some(clicked_window);
+                    if clipboard_screen(&text) {
+                        self.push_tool_view(fence);
+                    }
+                }
                 // A slider hands its position over after the action: `seek:0.3700`.
                 let action = match (row.slider, fraction) {
                     (Some(_), Some(f)) => format!("{action}:{f:.4}"),
@@ -1710,4 +1761,20 @@ fn workspace_widget_caption() {
     );
     assert!(workbench_caption("标题", "private note").is_none());
     assert!(workbench_caption("标题", "@summary  | hidden=true").is_none());
+}
+
+fn clipboard_screen(text: &str) -> bool {
+    text.lines()
+        .take(3)
+        .any(|s| s.trim() == "| pane=clip hidden=true")
+}
+
+#[test]
+fn workspace_private_clipboard() {
+    assert!(clipboard_screen(
+        "nav\n | pane=clip hidden=true\n---\nprivate"
+    ));
+    assert!(!clipboard_screen(
+        "nav\n | pane=home hidden=true\n---\nplain"
+    ));
 }
