@@ -325,6 +325,7 @@ impl App {
                     it.is_folder,
                     it.icon_key.clone(),
                     icon_only,
+                    it.created,
                     it.mtime,
                     it.size,
                 )

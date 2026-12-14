@@ -603,6 +603,7 @@ pub struct ItemView {
     pub icon_key: IconKey,
     pub icon_only: bool,
     /// Last write time (Unix seconds) and size in bytes, for the details columns.
+    pub created: i64,
     pub mtime: i64,
     pub size: u64,
     /// Local calendar day of `mtime` ("按时间分组" sections); namespace items have none.
@@ -700,6 +701,7 @@ impl ItemView {
         is_folder: bool,
         icon_key: IconKey,
         icon_only: bool,
+        created: i64,
         mtime: i64,
         size: u64,
     ) -> Self {
@@ -715,6 +717,7 @@ impl ItemView {
             is_folder,
             icon_key,
             icon_only,
+            created,
             mtime,
             size,
             local_date,

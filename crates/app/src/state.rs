@@ -1953,7 +1953,11 @@ impl AppState {
                         changed = true;
                         returned = true;
                     }
-                    if item.mtime != entry.mtime || item.icon_key != icon_key {
+                    if item.created != entry.created
+                        || item.mtime != entry.mtime
+                        || item.icon_key != icon_key
+                    {
+                        item.created = entry.created;
                         item.mtime = entry.mtime;
                         item.icon_key = icon_key;
                         changed = true;
@@ -2059,6 +2063,7 @@ impl AppState {
                 },
                 display_name,
                 file_id: None,
+                created: entry.created,
                 mtime: entry.mtime,
                 is_folder: entry.is_folder,
                 attrs: entry.attributes,
@@ -4354,6 +4359,7 @@ fn runtime_item(entry: DesktopEntry, display_name: Option<String>) -> Item {
         origin: Origin::Namespace,
         display_name,
         file_id: None,
+        created: entry.created,
         mtime: entry.mtime,
         is_folder: entry.is_folder,
         attrs: entry.attributes,
@@ -5159,6 +5165,7 @@ mod tests {
             size: 0,
             open_count: 0,
             last_opened: None,
+            created: 0,
             path: None,
         };
         let id = item.id;

@@ -193,6 +193,7 @@ pub struct FenceViewState {
     pub(super) zoom_anim: Option<crate::fence_window::zoom::ZoomAnim>,
     pub label_lines: u8,
     pub items: Vec<ItemView>,
+    pub(super) activity: HeaderActivity,
     /// Tabs shown in the title row (the host itself first). One entry = plain title.
     pub(super) tabs: Vec<TabView>,
     /// The fence whose items are displayed (a tab id, or the host's own id).
@@ -1534,7 +1535,15 @@ impl FenceViewState {
 
     /// 「12 项」: the count a rolled fence shows before its chevron, in the interface language.
     pub(super) fn rolled_count_caption(&self) -> String {
-        pecofence_core::i18n::format("{0} 项", &[self.items.len().to_string()])
+        let count = pecofence_core::i18n::format("{0} 项", &[self.items.len().to_string()]);
+        let full = format!("{count}{}", self.activity.suffix);
+        // Do not let an unusually narrow fence lose its basic count.
+        let room = self.expanded_w_px as f32 / self.scale() - self.deco.controls_w();
+        if room < self.chrome.rolled_count_room(&full) + 200.0 {
+            count
+        } else {
+            full
+        }
     }
 
     /// The room that count takes in the title row, as drawn (its text is measured: a count in
@@ -1642,4 +1651,60 @@ mod gap_tests {
         assert_eq!(nth_not_in(&[0, 1], 0), 2);
         assert_eq!(nth_not_in(&[3], 5), 6);
     }
+}
+
+/// Calculated from the listing, never from per-frame disk lookups.
+pub(super) struct HeaderActivity {
+    pub(super) day: Option<(i32, u8, u8)>,
+    suffix: String,
+}
+impl HeaderActivity {
+    pub(super) fn from_items(items: &[ItemView]) -> Self {
+        let day = fileinfo::local_civil_date(pecofence_core::now_unix());
+        let mut added = 0;
+        let mut modified = 0;
+        for item in items {
+            if item.local_date.is_none() {
+                continue;
+            }
+            if day.is_some() && item.created > 0 && fileinfo::local_civil_date(item.created) == day
+            {
+                added += 1;
+            }
+            modified = modified.max(item.mtime);
+        }
+        Self {
+            day,
+            suffix: Self::format(added, modified, day),
+        }
+    }
+    fn format(added: usize, modified: i64, day: Option<(i32, u8, u8)>) -> String {
+        let mut text = String::new();
+        if added > 0 {
+            text.push_str(&format!("  今+{added}"));
+        }
+        if modified > 0
+            && let Some(date) = fileinfo::local_civil_date(modified)
+            && let Some((min, _)) = fileinfo::local_time_parts(modified)
+        {
+            text.push_str("  ·  ");
+            if Some(date) != day {
+                if day.is_some_and(|now| now.0 != date.0) {
+                    text.push_str(&format!("{}/", date.0));
+                }
+                text.push_str(&format!("{:02}/{:02} ", date.1, date.2));
+            }
+            text.push_str(&format!("{:02}:{:02}", min / 60, min % 60));
+        }
+        text
+    }
+}
+#[test]
+fn workspace_header_activity() {
+    let t = 1_800_000_000;
+    let day = fileinfo::local_civil_date(t);
+    assert_eq!(HeaderActivity::format(0, 0, day), "");
+    assert!(HeaderActivity::format(3, t, day).contains("今+3"));
+    let old = HeaderActivity::format(0, t - 86400, day);
+    assert!(old.contains('/') && old.contains(':') && !old.contains('+'));
 }

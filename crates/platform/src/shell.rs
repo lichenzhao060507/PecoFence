@@ -735,9 +735,19 @@ fn enumerate_dir_into(dir: &Path, origin: EntryOrigin, out: &mut Vec<DesktopEntr
 
 /// Reads one entry (for watcher events). `None` if it vanished or is hidden/system.
 pub fn stat_entry(path: &Path, origin: EntryOrigin) -> Option<DesktopEntry> {
+    stat_search_entry(path, origin, false)
+}
+
+/// The opt-in disk inventory includes system and hidden files with readable metadata.
+pub fn stat_search_entry(
+    path: &Path,
+    origin: EntryOrigin,
+    include_system: bool,
+) -> Option<DesktopEntry> {
     let meta = std::fs::metadata(path).ok()?;
     let attrs = meta.file_attributes();
-    if attrs & (FILE_ATTRIBUTE_HIDDEN as u32 | FILE_ATTRIBUTE_SYSTEM as u32) != 0 {
+    if !include_system && attrs & (FILE_ATTRIBUTE_HIDDEN as u32 | FILE_ATTRIBUTE_SYSTEM as u32) != 0
+    {
         return None;
     }
     let file_name = path.file_name()?.to_string_lossy().to_string();

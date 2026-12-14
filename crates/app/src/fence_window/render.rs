@@ -927,7 +927,6 @@ impl FenceViewState {
     pub(super) fn title_state(&mut self, now: Instant) -> TitleState {
         let animate = self.motion.enabled();
         let title_visible = self.title_visible_target();
-        let rolled = self.roll_target();
         // Title on hover folds the title row away (the plate starts at the content) and the
         // plate's top edge glides back up with the reveal; 全透明 fades the plate itself.
         let reveal = title_visible as u8 as f32;
@@ -993,7 +992,7 @@ impl FenceViewState {
             self.chevron_hovered as u8 as f32,
             now,
         );
-        f.set(animate, ChromeKey::Count, rolled as u8 as f32, now);
+        f.set(animate, ChromeKey::Count, 1.0, now);
         f.set(animate, ChromeKey::Lock, lock_shown as u8 as f32, now);
         let pulse = self.lock_pulse.map(|t| now.saturating_duration_since(t));
         let lock = lock_alpha(f.value(&ChromeKey::Lock, now), pulse);
@@ -1100,8 +1099,7 @@ impl FenceViewState {
         self.chrome_fades.snap(ChromeKey::Title, title, now);
         self.title_reveal = Tween::at(title, now);
         self.plate_reveal = Tween::at(self.plate_visible_target() as u8 as f32, now);
-        self.chrome_fades
-            .snap(ChromeKey::Count, self.roll_target() as u8 as f32, now);
+        self.chrome_fades.snap(ChromeKey::Count, 1.0, now);
     }
 
     /// Draws the chrome (backdrop, tabs or title, rim, chevron).
@@ -1158,7 +1156,7 @@ impl FenceViewState {
             self.roll_t = Tween::at(self.rolled_up as u8 as f32, now);
         }
         let roll_t = self.roll_t.value_at(now);
-        // The count is drawn while it fades out after expanding, not only while rolled.
+        // Keep activity visible when the title row is expanded too.
         // A note (便签) has no items to count.
         // A smart fence shows its count after the name, rolled or not: no second one. A
         // filter tag carries the count too.

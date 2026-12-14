@@ -638,7 +638,7 @@ impl FenceViewState {
             } else {
                 TAB_LEFT
             }
-        } else if self.roll_target() && self.tabs_leave_count_room() {
+        } else if self.tabs_leave_count_room() && self.filter_tag.is_none() {
             TAB_RIGHT_RESERVE
                 + lock_w
                 + pecofence_render::fence_chrome::header_count_width(

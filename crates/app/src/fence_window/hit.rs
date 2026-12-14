@@ -267,19 +267,17 @@ impl FenceViewState {
                 return false;
             }
             let width = self.chrome_panel.size_px().0 as f32 / scale;
-            let reserve = if self.roll_target()
-                && !self.behavior.hide_count_and_chevron.get()
-                && self.filter_tag.is_none()
-            {
-                pecofence_render::fence_chrome::header_count_width(
-                    width - self.laid_deco().controls_w(),
-                    1,
-                    self.deco.title_x(),
-                    self.rolled_count_room(),
-                )
-            } else {
-                0.0
-            };
+            let reserve =
+                if !self.behavior.hide_count_and_chevron.get() && self.filter_tag.is_none() {
+                    pecofence_render::fence_chrome::header_count_width(
+                        width - self.laid_deco().controls_w(),
+                        1,
+                        self.deco.title_x(),
+                        self.rolled_count_room(),
+                    )
+                } else {
+                    0.0
+                };
             self.chrome.lone_up_box(
                 &self.title,
                 self.filter_tag_ref(),
@@ -315,8 +313,7 @@ impl FenceViewState {
         }
         // As drawn: a smart fence's count is its capsule and a filter tag carries one, so no
         // rolled count at the right.
-        let reserve = if self.roll_target()
-            && !self.behavior.hide_count_and_chevron.get()
+        let reserve = if !self.behavior.hide_count_and_chevron.get()
             && self.title_count.is_none()
             && self.filter_tag.is_none()
         {
@@ -351,10 +348,7 @@ impl FenceViewState {
         // no count, and a left-aligned title leaves only the count's text free. With the
         // whole box always kept, a title shown whole got a tip that repeated it, and the name
         // box of a tool fence's centred or right-aligned title stood up to 64 DIPs left.
-        let reserve = if self.roll_target()
-            && !self.behavior.hide_count_and_chevron.get()
-            && self.shows_rolled_count()
-        {
+        let reserve = if !self.behavior.hide_count_and_chevron.get() && self.shows_rolled_count() {
             let caption = self.rolled_count_caption();
             let count_w = pecofence_render::fence_chrome::header_count_width(
                 width - self.laid_deco().controls_w(),

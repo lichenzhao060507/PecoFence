@@ -2,6 +2,8 @@
 //! runs, else a reading of its folder tested against the same conditions), shows the newest
 //! results, watches its folder, and runs again after a change there and once a minute.
 
+mod inventory_cache;
+mod papers;
 use super::*;
 use pecofence_core::everything as ev;
 use pecofence_core::smart::{KnownFolders, SmartSpec, Template};
@@ -73,6 +75,8 @@ pub(super) struct SmartRun {
     pub total: u32,
     /// The Everything search sent and the sequence number its answer carries.
     pub query: String,
+    last_inventory: Option<Instant>,
+    inventory_dirty: bool,
     pending: Option<u16>,
     /// The worker (a folder read, or the check of Everything's answer) whose result this fence
     /// waits for (a newer run drops an older one).
@@ -272,6 +276,44 @@ impl App {
             tracing::debug!(%id, why, "smart fence: its results are being worked out; it runs again after them");
             return;
         }
+        // A running Everything instance can still be using a stale NTFS database.
+        // For these templates only, trust the filesystem and keep I/O off the UI thread.
+        if spec.everything.is_none()
+            && matches!(
+                spec.template.as_deref(),
+                Some("papers" | "agedDownloads" | "allDrives")
+            )
+        {
+            let run = self.smart.runs.entry(id).or_default();
+            let disk = spec.template.as_deref() == Some("allDrives");
+            let papers = spec.template.as_deref() == Some("papers");
+            let changed = matches!(why, "folder changed" | "after the results in progress");
+            if changed && papers {
+                run.inventory_dirty = true;
+            }
+            // Coalesce noisy directory watchers. F5 and explicit refresh always run.
+            if (routine || changed)
+                && let Some(last) = run.last_inventory
+            {
+                let min_gap = if disk {
+                    10 * 60
+                } else if papers && run.inventory_dirty {
+                    45
+                } else if papers {
+                    900
+                } else {
+                    0
+                };
+                if last.elapsed() < Duration::from_secs(min_gap) {
+                    return;
+                }
+            }
+            run.last_inventory = Some(Instant::now());
+            run.inventory_dirty = false;
+            run.routine = routine;
+            self.read_folder_later(id, spec, why);
+            return;
+        }
         let mut instance = everything::find();
         // At sign-in Everything may be there before it has read its index, and a search sent
         // then finds nothing: the fence said 「没有符合条件的文件。」 until the next once-a-minute
@@ -387,10 +429,32 @@ impl App {
         } else {
             spec.limit as usize
         };
+        let cache = (id != PREVIEW && spec.template.as_deref() == Some("allDrives")).then(|| {
+            self.state
+                .config_path()
+                .with_file_name(format!("disk-view-{id}.json"))
+        });
+        let refresh = matches!(
+            why,
+            "cli" | "f5" | "settings page" | "fence menu" | "search changed"
+        );
         self.smart_work_later(id, SmartSource::Folder, move || {
-            let (mut entries, scanned) = read_folders(&spec);
+            let (mut entries, scanned) = if let Some(path) = cache {
+                inventory_cache::read_or_scan(&path, &spec, refresh)
+            } else if matches!(spec.template.as_deref(), Some("papers" | "allDrives")) {
+                inventory(&spec)
+            } else {
+                read_folders(&spec)
+            };
+            if spec.template.as_deref() == Some("papers") {
+                papers::select(&mut entries);
+            }
             let kept = entries.len();
-            entries.sort_by_key(|e| std::cmp::Reverse(e.mtime));
+            if spec.template.as_deref() == Some("allDrives") {
+                entries.sort_by_key(|e| std::cmp::Reverse(e.size));
+            } else {
+                entries.sort_by_key(|e| std::cmp::Reverse(e.mtime));
+            }
             entries.truncate(limit);
             Found {
                 entries,
@@ -598,9 +662,18 @@ impl App {
             let got = hits.len();
             let mut entries: Vec<DesktopEntry> = hits
                 .iter()
-                .filter_map(|h| shell::stat_entry(Path::new(&h.path), EntryOrigin::UserDesktop))
+                .filter_map(|h| {
+                    shell::stat_search_entry(
+                        Path::new(&h.path),
+                        EntryOrigin::UserDesktop,
+                        spec.template.as_deref() == Some("allDrives"),
+                    )
+                })
                 .filter(|e| entry_matches(&spec, e, targets, now))
                 .collect();
+            if spec.template.as_deref() == Some("papers") {
+                papers::select(&mut entries);
+            }
             let kept = entries.len();
             entries.truncate(limit);
             Found {
@@ -1492,7 +1565,15 @@ fn entry_matches(spec: &SmartSpec, e: &DesktopEntry, targets: bool, now: i64) ->
     } else {
         crate::state::AppState::plain_facts(e, None, now)
     };
-    spec.matches(&facts, e.mtime.max(e.created), now)
+    let newest = e.mtime.max(e.created);
+    if spec.template.as_deref() == Some("agedDownloads")
+        && spec.all_of.iter().any(
+            |c| matches!(c, pecofence_core::Cond::IdleDays { min } if newest > now - i64::from(*min) * 86_400),
+        )
+    {
+        return false;
+    }
+    spec.matches(&facts, newest, now)
 }
 
 /// Whether the search names folders and none of them is there (on a worker: a folder on a
@@ -1527,6 +1608,148 @@ fn read_folders(spec: &SmartSpec) -> (Vec<DesktopEntry>, usize) {
                 && seen.insert(e.path.to_string_lossy().to_lowercase())
             {
                 found.push(e);
+            }
+        }
+    }
+    (found, scanned)
+}
+
+#[test]
+fn workspace_download_age_and_disk_scope() {
+    use pecofence_core::Cond;
+    let now = 1_800_000_000;
+    let spec = SmartSpec {
+        template: Some("agedDownloads".into()),
+        all_of: vec![Cond::FilesOnly, Cond::IdleDays { min: 14 }],
+        ..Default::default()
+    };
+    let mut entry = DesktopEntry {
+        path: "x.pdf".into(),
+        file_name: "x.pdf".into(),
+        is_folder: false,
+        attributes: 0,
+        origin: EntryOrigin::UserDesktop,
+        size: 1,
+        mtime: now - 20 * 86400,
+        created: now,
+    };
+    assert!(!entry_matches(&spec, &entry, false, now));
+    entry.created = now - 14 * 86400;
+    assert!(entry_matches(&spec, &entry, false, now));
+    entry.mtime = now - 86400;
+    assert!(!entry_matches(&spec, &entry, false, now));
+    let disk = SmartSpec {
+        template: Some("allDrives".into()),
+        all_of: vec![
+            Cond::FilesOnly,
+            Cond::SizeMb {
+                min: Some(1024. + 1. / 1048576.),
+                max: None,
+            },
+        ],
+        ..Default::default()
+    };
+    let query = disk.everything_query(&|_| None);
+    assert!(!query.contains("Windows") && !query.contains("AppData"));
+    assert!(query.contains("size:>=1073741825"));
+    entry.size = 1 << 30;
+    assert!(!entry_matches(&disk, &entry, false, now));
+    entry.size += 1;
+    assert!(entry_matches(&disk, &entry, false, now));
+}
+
+/// read_dir on Windows supplies size/time/attributes with each directory entry.
+/// Only stat files that pass the cheap checks. Do not open file bodies for the
+/// disk inventory, descend through junctions, or scan disconnected network shares.
+fn inventory(spec: &SmartSpec) -> (Vec<DesktopEntry>, usize) {
+    use std::os::windows::fs::MetadataExt;
+    let disk = spec.template.as_deref() == Some("allDrives");
+    let mut pending: Vec<PathBuf> = if disk && spec.folders.is_empty() {
+        pecofence_platform::sysinfo::local_drives()
+            .into_iter()
+            .map(|drive| PathBuf::from(format!("{}:\\", drive.letter)))
+            .collect()
+    } else {
+        spec.folders.iter().map(PathBuf::from).collect()
+    };
+    let min_bytes = spec
+        .all_of
+        .iter()
+        .filter_map(|c| match c {
+            pecofence_core::Cond::SizeMb { min: Some(min), .. } if spec.matching.is_all() => {
+                Some((*min * 1048576.) as u64)
+            }
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    let now = pecofence_core::now_unix();
+    let mut scanned = 0;
+    let mut found = Vec::new();
+    while let Some(dir) = pending.pop() {
+        let Ok(list) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for item in list.flatten() {
+            scanned += 1;
+            let Ok(meta) = item.metadata() else {
+                continue;
+            };
+            let attrs = meta.file_attributes();
+            if attrs & 0x400 != 0 {
+                continue;
+            }
+            if meta.is_dir() {
+                if !spec.subfolders {
+                    continue;
+                }
+                let name = item.file_name();
+                let name = name.to_string_lossy();
+                if name.eq_ignore_ascii_case("$Recycle.Bin")
+                    || (!disk
+                        && (name.starts_with('.')
+                            || matches!(
+                                &*name,
+                                "node_modules"
+                                    | "target"
+                                    | "__pycache__"
+                                    | "blobs"
+                                    | "venv"
+                                    | "归档"
+                                    | "重复副本"
+                            )))
+                {
+                    continue;
+                }
+                pending.push(item.path());
+                continue;
+            }
+            if !meta.is_file() || meta.len() < min_bytes {
+                continue;
+            }
+            if !disk {
+                let n = item.file_name();
+                let Some(ext) = Path::new(&n).extension() else {
+                    continue;
+                };
+                if !(ext.eq_ignore_ascii_case("pdf") || ext.eq_ignore_ascii_case("md")) {
+                    continue;
+                }
+                let newest = meta.last_write_time().max(meta.creation_time()) as i64 / 10_000_000
+                    - 11_644_473_600;
+                if spec.matching.is_all()
+                    && spec
+                        .within_days
+                        .is_some_and(|d| newest < now - i64::from(d) * 86400)
+                {
+                    continue;
+                }
+            }
+            if let Some(entry) =
+                shell::stat_search_entry(&item.path(), EntryOrigin::UserDesktop, disk)
+                && entry_matches(spec, &entry, false, now)
+            {
+                found.push(entry);
             }
         }
     }

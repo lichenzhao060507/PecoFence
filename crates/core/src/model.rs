@@ -1712,6 +1712,9 @@ pub struct Item {
     pub display_name: String,
     #[serde(default)]
     pub file_id: Option<u128>,
+    /// Runtime creation time for the header, refreshed by the shell scan.
+    #[serde(skip)]
+    pub created: i64,
     pub mtime: i64,
     pub is_folder: bool,
     pub attrs: u32,
@@ -3860,6 +3863,7 @@ mod tests {
             size: 0,
             open_count: 0,
             last_opened: None,
+            created: 0,
             path: Some("C:/Users/Me/Desktop/Report.docx".into()),
         };
         f.items.push(ItemRef {

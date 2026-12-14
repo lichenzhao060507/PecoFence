@@ -315,6 +315,7 @@ impl FenceViewState {
     /// a content swap brings in a whole page (tab switch, portal navigation), or more than half
     /// of the ids changed (a refill — not a rearrangement).
     pub(super) fn replace_items(&mut self, items: Vec<ItemView>) {
+        self.activity = super::state::HeaderActivity::from_items(&items);
         let now = Instant::now();
         // Asked for by the filter box, for this replacement only.
         let fade_refill = std::mem::take(&mut self.fade_next_refill);

@@ -122,6 +122,7 @@ impl FenceWindow {
             zoom_press: None,
             zoom_anim: None,
             label_lines,
+            activity: super::state::HeaderActivity::from_items(&items),
             items,
             tabs: Vec::new(),
             active: fence_id,
@@ -1049,6 +1050,7 @@ impl FenceWindow {
                         && a.is_folder == b.is_folder
                         && a.icon_key == b.icon_key
                         && a.icon_only == b.icon_only
+                        && a.created == b.created
                         && a.mtime == b.mtime
                         && a.size == b.size
                 })
@@ -3734,6 +3736,16 @@ impl FenceWindow {
         });
     }
 
+    pub fn refresh_activity_day(&self) {
+        self.with_view(|v| {
+            if !v.shows_tool()
+                && v.activity.day != fileinfo::local_civil_date(pecofence_core::now_unix())
+            {
+                v.activity = super::state::HeaderActivity::from_items(&v.items);
+                let _ = v.redraw_chrome_only();
+            }
+        });
+    }
     pub fn redraw(&self) {
         self.with_view(|v| {
             let _ = v.redraw();

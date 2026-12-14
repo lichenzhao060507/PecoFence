@@ -168,7 +168,8 @@ impl SmartSpec {
     /// weekday, idle days, programs, installers). Everything's count is then more than the
     /// fence shows, and the app checks the files Everything found.
     pub fn app_checks(&self) -> bool {
-        self.name.as_deref().is_some_and(|n| !n.trim().is_empty())
+        matches!(self.template.as_deref(), Some("papers" | "agedDownloads"))
+            || self.name.as_deref().is_some_and(|n| !n.trim().is_empty())
             || self.all_of.iter().any(inexact)
     }
 
@@ -233,6 +234,10 @@ impl SmartSpec {
             })
             .collect();
         match folders.len() {
+            0 if self.template.as_deref() == Some("allDrives") => {
+                // Opt-in for the disk view. Keep Windows, Program Files and AppData.
+                terms.push(r#"!"\$Recycle.Bin\""#.into());
+            }
             0 => {
                 // Every drive: not Windows itself, program data or the Recycle Bin.
                 terms.extend(
@@ -342,7 +347,9 @@ impl SmartSpec {
     /// How many results to ask Everything for: the name filter and the conditions Everything
     /// cannot test are tested here on the answer, so it takes more than the fence shows.
     pub fn everything_max(&self) -> u32 {
-        if self.app_checks() {
+        if self.template.as_deref() == Some("papers") {
+            20_000
+        } else if self.app_checks() {
             self.limit.max(Self::NAME_FILTER_ASK)
         } else {
             self.limit

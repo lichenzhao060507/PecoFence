@@ -3936,6 +3936,9 @@ impl App {
         // 智能栅栏: files age out of a time window, Everything may have started or stopped,
         // and a folder without a watcher changes unseen.
         self.run_all_smart("minute");
+        for w in self.fences.values() {
+            w.refresh_activity_day();
+        }
         // Also the retry of a save that failed: nothing else saves while nothing changes.
         self.notice_save_failure();
         self.state.save_if_dirty();
