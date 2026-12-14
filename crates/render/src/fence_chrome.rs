@@ -60,6 +60,8 @@ pub const TEXT_LEFT: f32 = 16.0;
 /// Titles and tab captions at the four title sizes (12 / 14 / 16 / 18 px), rebuilt when a
 /// theme names its own title font.
 struct TitleFonts {
+    count: TextFormat,
+    badge: TextFormat,
     titles: [TextFormat; 4],
     /// Same face, size and weight as standalone titles, centred inside their controls.
     tabs: [TextFormat; 4],
@@ -103,7 +105,6 @@ struct ClockFonts {
 
 pub struct FenceChrome {
     title_fonts: RefCell<TitleFonts>,
-    count_format: TextFormat,
     label_font: RefCell<LabelFont>,
     glyph_format: TextFormat,
     /// Header sort indicator (8 px chevron).
@@ -114,8 +115,6 @@ pub struct FenceChrome {
     title_glyph_format: TextFormat,
     /// "按时间分组" section captions: Caption 12 / 600, leading, vertically centred.
     group_format: TextFormat,
-    /// Tab match badge number: 11 / 600, centred.
-    badge_format: TextFormat,
     /// 智能栅栏: the 10 px magnifier over the lower right of the folder glyph.
     folder_badge_format: TextFormat,
     /// 筛选's tag: the text, 13 px, leading.
@@ -453,6 +452,8 @@ pub const RAIL_COLLAPSED_BOTTOM: f32 = RAIL_TOP;
 /// View glyph of a fence that shows on some virtual desktops only.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TitleDeco {
+    /// Copy the active folder from a horizontal title bar.
+    pub copy_path: bool,
     pub folder_icon: bool,
     pub up_button: bool,
     /// 智能栅栏: the folder glyph carries a magnifier badge (a saved search, as Windows' Saved
@@ -479,6 +480,8 @@ pub struct TitleState {
     /// Up button (portal) hover fill / pressed.
     pub up_hover: f32,
     pub up_pressed: bool,
+    pub copy_hover: f32,
+    pub copy_pressed: bool,
     /// Roll-up chevron hover fill / pressed.
     pub chevron_hover: f32,
     pub chevron_pressed: bool,
@@ -775,6 +778,23 @@ impl TitleDeco {
     /// Room kept free before the chevron's box for the lock glyph: none unless locked.
     pub fn lock_w(&self) -> f32 {
         if self.locked { Self::LOCK_W } else { 0.0 }
+    }
+
+    pub const COPY_W: f32 = 28.0;
+
+    /// Count, tab strip and title all end before these controls.
+    pub fn controls_w(&self) -> f32 {
+        self.lock_w() + if self.copy_path { Self::COPY_W } else { 0.0 }
+    }
+
+    pub fn copy_box(&self, width: f32, title_h: f32) -> Rect {
+        let right = Self::chevron_box(width, title_h).left - self.lock_w();
+        Rect::from_xywh(
+            right - Self::COPY_W,
+            (title_h - Self::COPY_W) / 2.0,
+            Self::COPY_W,
+            Self::COPY_W,
+        )
     }
 
     /// The lock glyph's slot (DIPs) in the title row of a fence `width` wide: right before the
@@ -2399,10 +2419,6 @@ impl FenceChrome {
         let locale = text_locale();
         // WinUI type ramp: Body Strong 14/600 for the title, Caption 12 (Small optical size) for
         // labels and the rolled item count, Body 14 for the empty state. No letter-spacing.
-        let count_format = TextFormat::with_locale(font_small(), 12.0, FontWeight::NORMAL, locale)?
-            .with_alignment(TextAlignment::Trailing)
-            .with_paragraph_alignment(ParagraphAlignment::Center)
-            .with_word_wrapping(WordWrapping::NoWrap);
         let label_font = RefCell::new(LabelFont {
             format: Self::build_label_format(font_small(), 12.0, FontWeight(400))?,
             row: Self::build_row_format(font_small(), 12.0, FontWeight(400), false)?,
@@ -2433,10 +2449,6 @@ impl FenceChrome {
                 .with_word_wrapping(WordWrapping::NoWrap);
         let group_format = TextFormat::with_locale(font_small(), 12.0, FontWeight(600), locale)?
             .with_alignment(TextAlignment::Leading)
-            .with_paragraph_alignment(ParagraphAlignment::Center)
-            .with_word_wrapping(WordWrapping::NoWrap);
-        let badge_format = TextFormat::with_locale(font_small(), 11.0, FontWeight(600), locale)?
-            .with_alignment(TextAlignment::Center)
             .with_paragraph_alignment(ParagraphAlignment::Center)
             .with_word_wrapping(WordWrapping::NoWrap);
         let folder_badge_format =
@@ -2493,14 +2505,12 @@ impl FenceChrome {
             Self::build_tool_format(font_text(), CLOCK_DATE_DIP, FontWeight::NORMAL, true)?;
         let chrome = Self {
             title_fonts: RefCell::new(Self::build_title_fonts(None, 600)?),
-            count_format,
             label_font,
             glyph_format,
             sort_glyph_format,
             empty_format,
             title_glyph_format,
             group_format,
-            badge_format,
             folder_badge_format,
             tag_format,
             script_fonts: RefCell::new(ScriptFonts {
@@ -2556,6 +2566,8 @@ impl FenceChrome {
             ])
         };
         Ok(TitleFonts {
+            count: format(12.0, FontWeight::NORMAL.0, TextAlignment::Trailing)?,
+            badge: format(11.0, 600, TextAlignment::Center)?,
             titles: set(weight, TextAlignment::Leading)?,
             tabs: set(weight, TextAlignment::Center)?,
             tab_lists: set(FontWeight::NORMAL.0, TextAlignment::Leading)?,
@@ -2779,7 +2791,7 @@ impl FenceChrome {
 
     /// Width a match badge reading `text` adds to a tab pill, its gap to the caption included.
     pub fn tab_badge_width(&self, text: &str) -> f32 {
-        (crate::text::measure_width(text, &self.badge_format) + 2.0 * TAB_BADGE_PAD)
+        (crate::text::measure_width(text, &self.title_fonts.borrow().badge) + 2.0 * TAB_BADGE_PAD)
             .max(TAB_BADGE_H)
             + TAB_BADGE_GAP
     }
@@ -2798,7 +2810,7 @@ impl FenceChrome {
     /// 4 DIPs before the chevron and a gap after the name), at least [`ROLLED_COUNT_W`].
     /// 「Elementos: 128」 is wider than 「128 项」.
     pub fn rolled_count_room(&self, caption: &str) -> f32 {
-        (crate::text::measure_width(caption, &self.count_format) + 12.0)
+        (crate::text::measure_width(caption, &self.title_fonts.borrow().count) + 12.0)
             .ceil()
             .max(ROLLED_COUNT_W)
     }
@@ -2815,7 +2827,8 @@ impl FenceChrome {
         tabs: usize,
     ) -> f32 {
         if count_w > 0.0 && tabs <= 1 && matches!(align, pecofence_core::TitleAlign::Left) {
-            (crate::text::measure_width(caption, &self.count_format) + 4.0 + 12.0).min(count_w)
+            (crate::text::measure_width(caption, &self.title_fonts.borrow().count) + 4.0 + 12.0)
+                .min(count_w)
         } else {
             count_w
         }
@@ -2912,13 +2925,16 @@ impl FenceChrome {
     /// Room a smart fence's count capsule takes at the right end of the title row (its gap
     /// before the chevron included).
     fn count_capsule_w(&self, count: &str) -> f32 {
-        crate::text::measure_width(count, &self.badge_format) + COUNT_CAPSULE_PAD * 2.0 + 8.0
+        crate::text::measure_width(count, &self.title_fonts.borrow().badge)
+            + COUNT_CAPSULE_PAD * 2.0
+            + 8.0
     }
 
     /// Where a smart fence's count capsule lies in a title row `width` x `title_h` (DIPs; the
     /// width without a lock glyph's slot), as drawn: the pointer over it gets its infotip.
     pub fn count_capsule_box(&self, count: &str, width: f32, title_h: f32) -> Rect {
-        let w = crate::text::measure_width(count, &self.badge_format) + COUNT_CAPSULE_PAD * 2.0;
+        let w = crate::text::measure_width(count, &self.title_fonts.borrow().badge)
+            + COUNT_CAPSULE_PAD * 2.0;
         let right = TitleDeco::chevron_box(width, title_h).left - 2.0;
         Rect::from_xywh(
             right - w,
@@ -2957,7 +2973,14 @@ impl FenceChrome {
         session.fill_rounded_rect(&RoundedRect::uniform(r, COUNT_CAPSULE_H * 0.5), &fill);
         let ink = session.create_solid_brush(with_alpha(foreground.text_secondary, alpha))?;
         let fx = legible.map(|l| l.fx(theme, foreground.text_secondary, alpha, false));
-        self.draw_caption(session, count, &self.badge_format, &r, &ink, fx);
+        self.draw_caption(
+            session,
+            count,
+            &self.title_fonts.borrow().badge,
+            &r,
+            &ink,
+            fx,
+        );
         Ok(())
     }
 
@@ -3011,7 +3034,7 @@ impl FenceChrome {
         let count_w = if count.is_empty() {
             0.0
         } else {
-            8.0 + crate::text::measure_width(count, &self.count_format)
+            8.0 + crate::text::measure_width(count, &self.title_fonts.borrow().count)
         };
         let ends = 22.0 + TAG_CLEAR_W;
         let text_room = (width * 0.6 - capsule).min(room) - ends - kind_w - count_w;
@@ -3054,7 +3077,7 @@ impl FenceChrome {
         if kind.is_empty() {
             0.0
         } else {
-            crate::text::measure_width(kind, &self.badge_format) + 12.0 + 6.0
+            crate::text::measure_width(kind, &self.title_fonts.borrow().badge) + 12.0 + 6.0
         }
     }
 
@@ -3098,7 +3121,7 @@ impl FenceChrome {
             self.draw_caption(
                 session,
                 kind,
-                &self.badge_format,
+                &self.title_fonts.borrow().badge,
                 &chip,
                 &accent,
                 accent_fx(),
@@ -3115,12 +3138,12 @@ impl FenceChrome {
             accent_fx(),
         );
         if !count.is_empty() {
-            let cw = crate::text::measure_width(count, &self.count_format);
+            let cw = crate::text::measure_width(count, &self.title_fonts.borrow().count);
             let gap = if text.is_empty() { 0.0 } else { 8.0 };
             self.draw_caption(
                 session,
                 count,
-                &self.count_format,
+                &self.title_fonts.borrow().count,
                 &Rect::from_xywh(text_x + text_w + gap, r.top, cw + 2.0, TAG_H),
                 &dim,
                 legible.map(|l| l.fx(theme, foreground.text_secondary, alpha, false)),
@@ -3162,7 +3185,7 @@ impl FenceChrome {
         let glyph_w = deco.glyphs_w();
         // A locked fence keeps the lock glyph's slot before the chevron: what sits at the right
         // end (the capsule, the tag) is laid out in a row that much narrower.
-        let lock_w = deco.lock_w();
+        let lock_w = deco.controls_w();
         // A smart fence's count is a capsule at the right end, before the chevron.
         let tag_w = tag
             .and_then(|t| self.filter_tag_fit(width - lock_w, 0.0, t, count))
@@ -3215,7 +3238,7 @@ impl FenceChrome {
             + crate::text::measure_width(title, &self.title_format(size)).ceil()
             + 1.0
             + TITLE_RIGHT_RESERVE
-            + deco.lock_w()
+            + deco.controls_w()
             + count.map_or(0.0, |c| self.count_capsule_w(c))
     }
 
@@ -3252,7 +3275,7 @@ impl FenceChrome {
         size: u8,
         align: pecofence_core::TitleAlign,
         width: f32,
-        (desktop_icon, locked): (bool, bool),
+        deco: TitleDeco,
         reserve: f32,
         title_h: f32,
     ) -> Rect {
@@ -3260,8 +3283,7 @@ impl FenceChrome {
             folder_icon: true,
             up_button: true,
             search_glyph: false,
-            desktop_icon,
-            locked,
+            ..deco
         };
         let (x, _, _) = self.lone_title_place(title, None, tag, size, align, width, deco, reserve);
         glyph_up_square(x + 8.0, title_h)
@@ -3603,7 +3625,7 @@ impl FenceChrome {
         // Title text; leave room for the roll-up chevron on the right, ellipsize the rest.
         // A locked fence keeps the lock glyph's slot before the chevron: the count, a smart
         // fence's capsule and a filter tag are laid out in a row that much narrower.
-        let lock_w = deco.lock_w();
+        let lock_w = deco.controls_w();
         let title_width = self
             .title_width(title, style.title_size)
             .min((width - deco.title_x() - TITLE_RIGHT_RESERVE - lock_w).max(1.0));
@@ -3911,7 +3933,7 @@ impl FenceChrome {
                         ColorF::from_rgba8(0xFF, 0xFF, 0xFF, 0xFF)
                     };
                     let text = session.create_solid_brush(with_alpha(on_accent, ta))?;
-                    session.draw_text(badge, &self.badge_format, &r, &text);
+                    session.draw_text(badge, &self.title_fonts.borrow().badge, &r, &text);
                 }
             }
             if let Some(brush) = under_drag.take() {
@@ -4068,11 +4090,31 @@ impl FenceChrome {
             self.draw_caption(
                 session,
                 caption,
-                &self.count_format,
+                &self.title_fonts.borrow().count,
                 &count_rect,
                 &count,
                 fx,
             );
+        }
+
+        if deco.copy_path {
+            let rect = deco.copy_box(width, title_h);
+            let hover = state.copy_hover;
+            if state.copy_pressed || hover > 0.0 {
+                let fill = if state.copy_pressed {
+                    theme.subtle_pressed
+                } else {
+                    with_alpha(theme.subtle_hover, hover)
+                };
+                let brush = session.create_solid_brush(with_alpha(fill, title_a))?;
+                session.fill_rounded_rect(&RoundedRect::uniform(rect, 4.0), &brush);
+            }
+            let ink = if state.copy_pressed {
+                &tertiary
+            } else {
+                &secondary
+            };
+            session.draw_text("\u{E8C8}", &self.glyph_format, &rect, ink);
         }
 
         // 锁定位置和大小: the lock glyph in its slot before the chevron's box.
@@ -4465,7 +4507,7 @@ impl FenceChrome {
                     ColorF::from_rgba8(0xFF, 0xFF, 0xFF, 0xFF)
                 };
                 let text = session.create_solid_brush(with_alpha(on_accent, ta))?;
-                session.draw_text(badge, &self.badge_format, &r, &text);
+                session.draw_text(badge, &self.title_fonts.borrow().badge, &r, &text);
             }
         }
         if let Some(brush) = under_drag.take() {
@@ -5029,7 +5071,7 @@ impl FenceChrome {
             );
             session.draw_text(
                 mark.text,
-                &self.badge_format,
+                &self.title_fonts.borrow().badge,
                 &mark.rect,
                 &session.create_solid_brush(ColorF {
                     r: 1.0,
@@ -5045,7 +5087,9 @@ impl FenceChrome {
     /// Width and height (DIPs) of a corner mark that reads `text`.
     pub fn corner_mark_size(&self, text: &str) -> (f32, f32) {
         (
-            (crate::text::measure_width(text, &self.badge_format) + 2.0 * CORNER_MARK_PAD).ceil(),
+            (crate::text::measure_width(text, &self.title_fonts.borrow().badge)
+                + 2.0 * CORNER_MARK_PAD)
+                .ceil(),
             CORNER_MARK_H,
         )
     }
@@ -7560,6 +7604,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn copy_box_clears_counts_locks_and_chevrons() {
+        for locked in [false, true] {
+            let deco = TitleDeco {
+                copy_path: true,
+                locked,
+                ..TitleDeco::default()
+            };
+            for width in [190.0, 557.0, 900.0] {
+                let r = deco.copy_box(width, 36.0);
+                let next = if locked {
+                    TitleDeco::lock_box(width, 36.0)
+                } else {
+                    TitleDeco::chevron_box(width, 36.0)
+                };
+                assert_eq!(r.right, next.left);
+                assert_eq!(
+                    r.left,
+                    TitleDeco::chevron_box(width, 36.0).left - deco.controls_w()
+                );
+                assert!(r.top >= 0.0 && r.bottom <= 36.0);
+            }
+        }
+    }
+
+    #[test]
     fn script_rows_and_footer_follow_the_fence_face_and_reset() {
         let chrome = FenceChrome::new().unwrap();
         let widths = |f: &TextFormat| {
@@ -7576,11 +7645,14 @@ mod tests {
             assert_eq!(script.k, chrome.tool_text(size).k);
         }
         assert!(widths(&chrome.script_footer_format()).abs() < 0.1);
+        assert!(widths(&chrome.title_fonts.borrow().count).abs() < 0.1);
+        assert!(widths(&chrome.title_fonts.borrow().badge).abs() < 0.1);
         assert!(widths(&chrome.plugin_format(18.0, true, false).unwrap()).abs() < 0.1);
         assert_eq!(original, widths(&chrome.tool_text(2).body));
         chrome.set_title_font(None, None).unwrap();
         assert_eq!(original, widths(&chrome.script_text(2).body));
         assert!(widths(&chrome.script_footer_format()).abs() > 1.0);
+        assert!(widths(&chrome.title_fonts.borrow().count).abs() > 1.0);
     }
 
     #[test]
@@ -8013,7 +8085,7 @@ mod tests {
         let chrome = FenceChrome::new().unwrap();
         assert_eq!(chrome.rolled_count_room("12 项"), ROLLED_COUNT_W);
         let long = chrome.rolled_count_room("Элементов: 128");
-        let text = crate::text::measure_width("Элементов: 128", &chrome.count_format);
+        let text = crate::text::measure_width("Элементов: 128", &chrome.title_fonts.borrow().count);
         assert!(
             long >= text + 12.0 && long > ROLLED_COUNT_W,
             "{long} for {text}"
@@ -8084,6 +8156,7 @@ mod tests {
         let glyph_mid = 100.0 + (w - 2.0 * TAB_ICON_W - caption) * 0.5 - 2.0 + TAB_ICON_W * 0.5;
         assert!((r.left + 10.0 - glyph_mid).abs() < 0.01);
         let both = TitleDeco {
+            copy_path: false,
             folder_icon: true,
             up_button: false,
             search_glyph: false,
@@ -8104,7 +8177,7 @@ mod tests {
             (14.0, 16.0 + TitleDeco::ICON_W)
         );
         // The lone up button keeps its glyph's place with the Task View glyph after it.
-        let up = chrome.lone_up_box("2026", None, 1, Left, 300.0, (true, false), 0.0, 36.0);
+        let up = chrome.lone_up_box("2026", None, 1, Left, 300.0, both, 0.0, 36.0);
         assert_eq!(up.left, 14.0);
     }
 
@@ -8330,6 +8403,7 @@ mod tests {
         let chrome = FenceChrome::new().unwrap();
         // The glyph keeps its place before the title; no separate button pushes the title.
         let up = TitleDeco {
+            copy_path: false,
             folder_icon: true,
             up_button: true,
             search_glyph: false,
@@ -8337,40 +8411,23 @@ mod tests {
             locked: false,
         };
         assert_eq!(up.title_x(), 16.0 + TitleDeco::ICON_W);
-        let left = chrome.lone_up_box("2026", None, 1, Left, 300.0, (false, false), 0.0, 36.0);
+        let left = chrome.lone_up_box("2026", None, 1, Left, 300.0, up, 0.0, 36.0);
         assert_eq!(
             (left.left, left.top, left.right, left.bottom),
             (14.0, 8.0, 34.0, 28.0)
         );
         // It moves with the title, which keeps clear of the rolled count.
-        let right = chrome.lone_up_box(
-            "2026",
-            None,
-            1,
-            Right,
-            300.0,
-            (false, false),
-            ROLLED_COUNT_W,
-            36.0,
-        );
+        let right = chrome.lone_up_box("2026", None, 1, Right, 300.0, up, ROLLED_COUNT_W, 36.0);
         assert!(right.left > left.left);
         assert!(right.right <= 300.0 - TITLE_RIGHT_RESERVE - ROLLED_COUNT_W);
         // And of a filter tag, as drawn (one layout for both).
         let tag = ("", "pdf", "3 / 31");
         let tag_r = chrome.filter_tag_fit(300.0, 36.0, tag, None).unwrap().rect;
-        let tagged = chrome.lone_up_box(
-            "2026",
-            Some(tag),
-            1,
-            Right,
-            300.0,
-            (false, false),
-            0.0,
-            36.0,
-        );
+        let tagged = chrome.lone_up_box("2026", Some(tag), 1, Right, 300.0, up, 0.0, 36.0);
         assert!(tagged.right <= tag_r.left, "{tagged:?} {tag_r:?}");
         // With the glyph hidden, the button stays at the far left.
         let hidden = TitleDeco {
+            copy_path: false,
             folder_icon: false,
             up_button: true,
             search_glyph: false,

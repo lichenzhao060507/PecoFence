@@ -631,7 +631,7 @@ impl FenceViewState {
         // each hover switch, and the switches run on to the last tab.
         // A locked fence keeps the lock glyph's slot before the chevron's place clear, with
         // the chevron hidden too.
-        let lock_w = self.deco.lock_w();
+        let lock_w = self.deco.controls_w();
         let reserve = if self.behavior.hide_count_and_chevron.get() {
             if lock_w > 0.0 {
                 TAB_RIGHT_RESERVE + lock_w
@@ -687,7 +687,7 @@ impl FenceViewState {
         let width = self.chrome_panel.size_px().0 as f32 / self.scale();
         // The lock glyph shows whenever the pointer is over the fence, not only on the title
         // row: a locked fence's strip never runs on under its slot.
-        let rest_right = if self.locked {
+        let rest_right = if self.locked || self.deco.copy_path {
             end
         } else {
             (width - TAB_LEFT).max(end)
@@ -729,7 +729,7 @@ impl FenceViewState {
         strip_leaves_count_room(
             tab_strip_span(&self.tab_natural_widths(), None),
             self.expanded_w_px as f32 / self.scale(),
-            self.deco.lock_w(),
+            self.deco.controls_w(),
             self.rolled_count_room(),
         )
     }
@@ -943,7 +943,7 @@ impl FenceViewState {
         } else {
             self.rolled_count_room()
         };
-        let lock = self.deco.lock_w();
+        let lock = self.deco.controls_w();
         let dip = if self.tabs.len() > 1 {
             let span = tab_strip_span(&self.tab_natural_widths(), None);
             let end = if hide && lock == 0.0 {

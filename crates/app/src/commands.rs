@@ -231,6 +231,7 @@ pub enum Command {
     PortalForward(FenceId),
     /// A click on a folder fence's title glyph at its root folder: Explorer opens the folder.
     OpenPortalFolder(FenceId),
+    CopyFencePath(FenceId),
     /// The pointer came onto a fence: a folder it shows, or a folder a smart fence searches,
     /// that was renamed or deleted since is noticed now, before a click on one of its icons.
     PortalPointerIn(FenceId),

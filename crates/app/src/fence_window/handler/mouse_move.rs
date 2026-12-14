@@ -674,6 +674,7 @@ pub(super) fn on_mousemove(
         && matches!(
             p,
             PressTarget::Up
+                | PressTarget::CopyPath
                 | PressTarget::Chevron
                 | PressTarget::Header(_)
                 | PressTarget::NoteBox(_)
@@ -710,6 +711,7 @@ pub(super) fn on_mousemove(
             v.press_inside = inside;
             match p {
                 PressTarget::Up => v.up_hovered = inside,
+                PressTarget::CopyPath => v.copy_hovered = inside,
                 PressTarget::Chevron => v.chevron_hovered = inside,
                 PressTarget::Header(c) => v.header_hover = inside.then_some(c),
                 PressTarget::NoteBox(l) => v.note_box_hover = inside.then_some(l),
@@ -725,12 +727,14 @@ pub(super) fn on_mousemove(
     // surface) are resolved together so each surface is redrawn at most
     // once, and only when its own state changed.
     let up = v.up_button_at(x, y);
+    let copy = v.copy_path_at(x, y);
     let chev = v.chevron_at(x, y);
     let tab = v.tab_at(x, y);
     let chrome_changed = (std::mem::replace(&mut v.up_hovered, up) != up)
+        | (std::mem::replace(&mut v.copy_hovered, copy) != copy)
         | (std::mem::replace(&mut v.chevron_hovered, chev) != chev)
         | (std::mem::replace(&mut v.tab_hover, tab) != tab);
-    let on_control = up || chev || tab.is_some();
+    let on_control = up || copy || chev || tab.is_some();
     // With 「鼠标悬停时切换标签页」 on, resting on another tab switches to it after the hover
     // delay of 「展开快慢」 (the one a rolled fence waits); moving onto a different tab restarts
     // the wait. Once a hover has switched a tab, the next ones follow the pointer after
@@ -796,7 +800,9 @@ pub(super) fn on_mousemove(
         | v.hover_empty_action((!sb_hot && !on_control).then_some((x, y)))
         | v.hover_spill_mark((!sb_hot && !on_control).then_some((x, y)));
     // The arrow says what a click on it does, as the buttons of a window's title bar do.
-    let tip = if chev {
+    let tip = if copy {
+        Some(TipTarget::CopyPath)
+    } else if chev {
         Some(TipTarget::Chevron)
     } else if v.spill_hover {
         Some(TipTarget::Spill)

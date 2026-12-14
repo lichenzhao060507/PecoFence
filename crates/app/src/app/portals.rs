@@ -80,6 +80,7 @@ impl App {
             self.state.can_go_up(active),
             is_portal && f.navigates_folders(),
             is_portal && self.state.portal_missing(active),
+            self.state.copy_directory(active),
             folder,
         );
         let (empty, action, count) = self.smart_view(f);
@@ -512,6 +513,16 @@ impl App {
                 self.portal_forward.entry(fence).or_default().push(folder);
             }
             self.after_portal_navigation(fence, -1, left);
+        }
+    }
+
+    /// The menu and the title button both resolve the requested tab at click time.
+    pub(super) fn copy_fence_path(&self, fence: FenceId) {
+        let copied = self.state.copy_directory(fence).is_some_and(|path| {
+            pecofence_platform::clipboard::set_text(self.control.hwnd(), &path.to_string_lossy())
+        });
+        if let Some(w) = self.window_for(fence) {
+            w.show_path_copy_result(copied);
         }
     }
 

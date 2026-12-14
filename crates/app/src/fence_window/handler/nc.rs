@@ -144,6 +144,7 @@ pub(super) fn hit_code(v: &FenceViewState, rect: &RECT, x: i32, y: i32, locked: 
     let in_rail = left < v.content_x;
     let on_control = v.tab_at(left, top).is_some()
         || v.up_button_at(left, top)
+        || v.copy_path_at(left, top)
         || v.chevron_at(left, top)
         || v.filter_tag_clear_at(left, top);
     let clear_of_edges = if in_rail {

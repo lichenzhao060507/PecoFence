@@ -154,6 +154,8 @@ impl FenceWindow {
             remote_drag: None,
             deco: TitleDeco::default(),
             up_hovered: false,
+            copy_hovered: false,
+            copy_directory: None,
             chevron_hovered: false,
             pressed: None,
             press_inside: false,
@@ -1889,10 +1891,12 @@ impl FenceWindow {
         up_button: bool,
         navigate_folders: bool,
         folder_missing: bool,
+        copy_directory: Option<PathBuf>,
         portal_folder: Option<PathBuf>,
     ) {
         self.with_view(|v| {
             let deco = TitleDeco {
+                copy_path: copy_directory.is_some(),
                 folder_icon,
                 up_button,
                 search_glyph,
@@ -1903,6 +1907,17 @@ impl FenceWindow {
             let portal_changed = v.is_portal != is_portal || v.portal_missing != folder_missing;
             v.deco = deco;
             v.navigate_folders = navigate_folders;
+            if v.copy_directory != copy_directory {
+                if v.tip_target == Some(TipTarget::CopyPath) {
+                    v.hide_tip();
+                }
+                if v.pressed == Some(PressTarget::CopyPath) {
+                    v.pressed = None;
+                    v.press_inside = false;
+                }
+                v.copy_hovered = false;
+                v.copy_directory = copy_directory;
+            }
             v.portal_folder = portal_folder;
             v.is_portal = is_portal;
             v.portal_missing = folder_missing;
@@ -2090,6 +2105,21 @@ impl FenceWindow {
     /// note being edited here.
     pub fn note_offset_vertical(&self, dir: i8) -> Option<usize> {
         self.view.borrow().as_ref()?.note_offset_vertical(dir)
+    }
+
+    pub fn show_path_copy_result(&self, copied: bool) {
+        let text = if copied {
+            pecofence_core::i18n::text("已复制")
+        } else {
+            pecofence_core::i18n::text("复制失败，请重试")
+        };
+        self.with_view(|v| {
+            v.hide_tip();
+            v.tip_target = Some(TipTarget::CopyPath);
+            let (x, y, above) = pointer_tip_place(v.scale());
+            v.show_tip_text_at(text, x, y, above);
+            window::set_timer(v.hwnd, TIMER_TIP_HIDE, 1400);
+        });
     }
 
     /// A script's copy action uses a short, non-activating tip beside the pointer.

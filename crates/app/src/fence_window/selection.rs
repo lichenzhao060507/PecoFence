@@ -119,6 +119,7 @@ pub(super) enum PressTarget {
     Tab(usize),
     Header(DetailColumn),
     Up,
+    CopyPath,
     Chevron,
     NoteBox(usize),
     NoteLink(usize, usize),
@@ -568,7 +569,10 @@ impl FenceViewState {
                     let _ = self.redraw_content();
                 }
             }
-            PressTarget::Tab(_) | PressTarget::Up | PressTarget::Chevron => {
+            PressTarget::Tab(_)
+            | PressTarget::Up
+            | PressTarget::CopyPath
+            | PressTarget::Chevron => {
                 let _ = self.redraw_chrome_only();
             }
         }
@@ -578,7 +582,9 @@ impl FenceViewState {
     /// records the press and paints it. The caller takes the mouse capture afterwards (with no
     /// borrow held) so the release always arrives here.
     pub(super) fn press_button_at(&mut self, x_px: i32, y_px: i32) -> Option<PressTarget> {
-        let p = if self.up_button_at(x_px, y_px) {
+        let p = if self.copy_path_at(x_px, y_px) {
+            PressTarget::CopyPath
+        } else if self.up_button_at(x_px, y_px) {
             PressTarget::Up
         } else if self.chevron_at(x_px, y_px) {
             PressTarget::Chevron

@@ -270,6 +270,8 @@ pub struct FenceViewState {
     /// every desktop.
     pub(super) desktop_tip: Option<String>,
     pub(super) up_hovered: bool,
+    pub(super) copy_hovered: bool,
+    pub(super) copy_directory: Option<PathBuf>,
     pub(super) chevron_hovered: bool,
     /// Control the mouse button is held on, and whether the pointer is still over it (Win32
     /// button semantics: the pressed fill hides when you drag off and returns when you come

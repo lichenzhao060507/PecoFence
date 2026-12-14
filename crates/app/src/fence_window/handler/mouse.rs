@@ -155,6 +155,7 @@ pub(super) fn on_mouseleave(
         }
         v.note_tab_strip_pointer(false);
         let chrome_changed = std::mem::take(&mut v.up_hovered)
+            | std::mem::take(&mut v.copy_hovered)
             | std::mem::take(&mut v.chevron_hovered)
             | v.tab_hover.take().is_some();
         // Leaving the bar starts the 0.5 s contract delay, not an
@@ -316,7 +317,7 @@ pub(super) fn on_lbuttondown(
         // strip the up button is the shown tab's folder glyph, pressed as part of its tab below.
         let up = v.up_button_at(x, y);
         let tab_up = up && v.title_row_strip();
-        if (up && !tab_up) || v.chevron_at(x, y) {
+        if (up && !tab_up) || v.chevron_at(x, y) || v.copy_path_at(x, y) {
             // A press on the chevron is about to toggle the roll-up: a
             // pending hover-peek must not fire under it.
             window::kill_timer(hwnd, TIMER_PEEK_OPEN);
@@ -749,7 +750,10 @@ pub(super) fn on_lbuttonup(
         )) => {
             need_content = true;
         }
-        Some((PressTarget::Tab(_) | PressTarget::Up | PressTarget::Chevron, _)) => {
+        Some((
+            PressTarget::Tab(_) | PressTarget::Up | PressTarget::CopyPath | PressTarget::Chevron,
+            _,
+        )) => {
             need_chrome = true;
         }
         None => {}
@@ -760,6 +764,9 @@ pub(super) fn on_lbuttonup(
             // At the portal's root its glyph opens the folder in Explorer (#192).
             PressTarget::Up if !v.deco.up_button => queue.push(Command::OpenPortalFolder(v.active)),
             PressTarget::Up => queue.push(Command::PortalUp(v.active)),
+            PressTarget::CopyPath if v.copy_path_at(x as i32, y as i32) => {
+                queue.push(Command::CopyFencePath(v.active));
+            }
             PressTarget::Header(col) => queue.push(Command::SortColumn {
                 fence: v.active,
                 sort: column_sort(col),
@@ -990,7 +997,7 @@ pub(super) fn on_lbuttondblclk(
         // click of a double-click is swallowed, whether or not the roll
         // animation from the first is still running (with animations off it
         // would otherwise toggle straight back).
-        if v.chevron_at(x, y) {
+        if v.chevron_at(x, y) || v.copy_path_at(x, y) {
             return Some(0);
         }
         // A script row or cell with a `dblaction=` sends it on the second click; a slider of a

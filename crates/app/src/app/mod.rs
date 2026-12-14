@@ -4275,6 +4275,7 @@ impl App {
             Command::PortalUp(fence) => self.portal_up(fence),
             Command::PortalForward(fence) => self.portal_forward(fence),
             Command::FocusNextFence { from, back } => self.focus_next_fence(from, back),
+            Command::CopyFencePath(fence) => self.copy_fence_path(fence),
             Command::OpenPortalFolder(fence) => self.open_portal_folder(fence, "title glyph"),
             Command::PortalPointerIn(fence) => {
                 self.portal_pointer_in(fence);

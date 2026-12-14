@@ -59,6 +59,7 @@ const CMD_ITEM_FREE_PLACEMENT: u32 = 118;
 /// 以后把 .pdf 文件都放到这里: an extension rule to this fence.
 const CMD_ITEM_EXT_RULE: u32 = 110;
 const CMD_FENCE_OPEN_FOLDER: u32 = 332;
+const CMD_FENCE_COPY_PATH: u32 = 335;
 const CMD_ITEM_MOVE_BASE: u32 = 200;
 
 /// Windows' part of an icon menu or of Peek's, built by the shell helper: its name there, the
@@ -1311,6 +1312,15 @@ impl App {
             false,
         )
         .icon(glyph::RENAME);
+        if self.state.copy_directory(fence).is_some() {
+            menu.item(
+                CMD_FENCE_COPY_PATH,
+                pecofence_core::i18n::text("复制路径"),
+                false,
+                false,
+            )
+            .icon(glyph::COPY);
+        }
         if self.filterable(fence) {
             menu.item(
                 CMD_FENCE_FILTER,
@@ -2015,6 +2025,7 @@ impl App {
                     self.schedule_save();
                 }
             }
+            CMD_FENCE_COPY_PATH => self.copy_fence_path(fence),
             CMD_FENCE_OPEN_FOLDER => self.open_portal_folder(fence, "fence menu"),
             CMD_PORTAL_UP => self.portal_up(fence),
             CMD_FENCE_FILTER => self.open_fence_filter(fence, "fence menu"),

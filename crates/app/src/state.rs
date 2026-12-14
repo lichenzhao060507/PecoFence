@@ -2460,6 +2460,26 @@ impl AppState {
         Some(self.portal_cwd.get(&id).cloned().unwrap_or(root))
     }
 
+    /// The active folder wins even in a virtual fence browsing a subfolder.
+    /// A collection of shortcuts has no folder of its own. Use the user desktop.
+    pub fn copy_directory(&self, id: FenceId) -> Option<PathBuf> {
+        let f = self.fence(id)?;
+        let path = if let Some(dir) = self.portal_path(id) {
+            dir
+        } else if f.holds_items() {
+            self.config
+                .settings
+                .desktop_path
+                .as_deref()
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .or_else(shell::user_desktop)?
+        } else {
+            return None;
+        };
+        path.is_absolute().then_some(path)
+    }
+
     /// The folder a fence navigates from: a folder opened in it, else a portal's root.
     /// Navigation never goes above it.
     pub fn folder_root(&self, id: FenceId) -> Option<PathBuf> {
@@ -5249,6 +5269,34 @@ mod tests {
         assert_eq!(state.workspace_item_count(), 2);
         state.portal_items.remove(&portal_id);
         assert_eq!(state.workspace_item_count(), 1);
+    }
+
+    #[test]
+    fn copy_directory_resolves_desktop_and_active_folder_but_skips_tools() {
+        let mut state = test_state();
+        let desk = PathBuf::from(r"D:\用户\Desktop Files");
+        state.config.settings.desktop_path = Some(desk.display().to_string());
+        let group = state.new_fence("Apps", RECT::default()).unwrap();
+        let inbox = state.inbox_id().unwrap();
+        assert_eq!(state.copy_directory(inbox), Some(desk.clone()));
+        assert_eq!(state.copy_directory(group), Some(desk));
+        let note = state.new_note("Note", RECT::default(), "").unwrap();
+        assert_eq!(state.copy_directory(note), None);
+        let dir = std::env::temp_dir().join(format!("pf-copy-{}", uuid::Uuid::new_v4()));
+        let nested = dir.join("目录 A");
+        std::fs::create_dir_all(&nested).unwrap();
+        let id = state.new_portal_fence(&dir, RECT::default()).unwrap();
+        assert!(state.attach_tab(id, group));
+        assert_eq!(
+            state.copy_directory(state.active_tab_of(group)),
+            Some(dir.clone())
+        );
+        assert!(state.portal_enter(id, &nested));
+        assert_eq!(state.copy_directory(id), Some(nested.clone()));
+        assert!(state.portal_up(id));
+        assert_eq!(state.copy_directory(id), Some(dir.clone()));
+        std::fs::remove_dir(nested).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]

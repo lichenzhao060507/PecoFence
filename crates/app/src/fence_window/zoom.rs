@@ -75,6 +75,7 @@ impl FenceViewState {
             && self.glide.is_none()
             && self.hit_item(x, y).is_none()
             && !self.title_row_at(x, y)
+            && !self.copy_path_at(x, y)
             && !self.chevron_at(x, y)
             && !self.up_button_at(x, y)
             && !self.count_capsule_at(x, y)

@@ -26,6 +26,7 @@ pub(super) enum TipTarget {
     Item(usize),
     Tab(usize),
     Up,
+    CopyPath,
     /// The Task View glyph of a single title: the desktops the fence shows on.
     Desktops,
     /// A script fence's clickable row and cell (cell 0 for a plain row).
@@ -207,6 +208,13 @@ impl FenceViewState {
             None => text.to_string(),
         };
         match self.tip_target? {
+            TipTarget::CopyPath => self.copy_directory.as_ref().map(|dir| {
+                format!(
+                    "{}\n{}",
+                    pecofence_core::i18n::text("复制路径"),
+                    dir.display()
+                )
+            }),
             TipTarget::Up if self.glyph_opens_folder() => Some(with_folder(
                 pecofence_core::i18n::text("在资源管理器中打开文件夹"),
             )),

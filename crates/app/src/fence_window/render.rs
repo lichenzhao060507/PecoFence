@@ -73,6 +73,7 @@ pub(super) enum ChromeKey {
     /// Title row hovered: row pill + chevron reveal.
     Hover,
     Up,
+    CopyPath,
     Chevron,
     /// Rolled item count.
     Count,
@@ -982,6 +983,12 @@ impl FenceViewState {
         f.set(animate, ChromeKey::Up, self.up_hovered as u8 as f32, now);
         f.set(
             animate,
+            ChromeKey::CopyPath,
+            self.copy_hovered as u8 as f32,
+            now,
+        );
+        f.set(
+            animate,
             ChromeKey::Chevron,
             self.chevron_hovered as u8 as f32,
             now,
@@ -1019,6 +1026,8 @@ impl FenceViewState {
             hover: f.value(&ChromeKey::Hover, now) * shown,
             up_hover: f.value(&ChromeKey::Up, now),
             up_pressed: self.pressed == Some(PressTarget::Up) && inside,
+            copy_hover: f.value(&ChromeKey::CopyPath, now),
+            copy_pressed: self.pressed == Some(PressTarget::CopyPath) && inside,
             chevron_hover: f.value(&ChromeKey::Chevron, now),
             chevron_pressed: self.pressed == Some(PressTarget::Chevron) && inside,
             count: f.value(&ChromeKey::Count, now),

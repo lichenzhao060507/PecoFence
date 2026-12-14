@@ -272,7 +272,7 @@ impl FenceViewState {
                 && self.filter_tag.is_none()
             {
                 pecofence_render::fence_chrome::header_count_width(
-                    width - self.laid_deco().lock_w(),
+                    width - self.laid_deco().controls_w(),
                     1,
                     self.deco.title_x(),
                     self.rolled_count_room(),
@@ -286,7 +286,7 @@ impl FenceViewState {
                 self.style.title_size,
                 self.behavior.title_align.get(),
                 width,
-                (self.deco.desktop_icon, self.laid_deco().locked),
+                self.laid_deco(),
                 reserve,
                 self.theme.title_height,
             )
@@ -321,7 +321,7 @@ impl FenceViewState {
             && self.filter_tag.is_none()
         {
             pecofence_render::fence_chrome::header_count_width(
-                width - self.laid_deco().lock_w(),
+                width - self.laid_deco().controls_w(),
                 1,
                 self.deco.title_x(),
                 self.rolled_count_room(),
@@ -357,7 +357,7 @@ impl FenceViewState {
         {
             let caption = self.rolled_count_caption();
             let count_w = pecofence_render::fence_chrome::header_count_width(
-                width - self.laid_deco().lock_w(),
+                width - self.laid_deco().controls_w(),
                 1,
                 self.deco.title_x(),
                 self.chrome.rolled_count_room(&caption),
@@ -451,7 +451,8 @@ impl FenceViewState {
             return None;
         }
         // As drawn: a locked fence keeps the lock glyph's slot before the chevron.
-        let width = self.chrome_panel.size_px().0 as f32 / self.scale() - self.laid_deco().lock_w();
+        let width =
+            self.chrome_panel.size_px().0 as f32 / self.scale() - self.laid_deco().controls_w();
         self.chrome.filter_tag_fit(
             width,
             self.theme.title_height,
@@ -504,6 +505,22 @@ impl FenceViewState {
                 && y >= r.top
                 && y < r.bottom
         })
+    }
+
+    pub(super) fn copy_path_at(&self, x_px: i32, y_px: i32) -> bool {
+        if !self.deco.copy_path
+            || self.bare()
+            || self.tabs_on_rail()
+            || self.row_gone()
+            || self.title_row_unseen()
+        {
+            return false;
+        }
+        let scale = self.scale();
+        let width = self.chrome_panel.size_px().0 as f32 / scale;
+        let r = self.laid_deco().copy_box(width, self.theme.title_height);
+        let (x, y) = (x_px as f32 / scale, y_px as f32 / scale);
+        x >= r.left && x < r.right && y >= r.top && y < r.bottom
     }
 
     /// Is the client-pixel point on the roll-up chevron button (right end of the title row)?
@@ -600,7 +617,7 @@ impl FenceViewState {
             return false;
         }
         let scale = self.scale();
-        let width = self.chrome_panel.size_px().0 as f32 / scale - self.laid_deco().lock_w();
+        let width = self.chrome_panel.size_px().0 as f32 / scale - self.laid_deco().controls_w();
         let r = self
             .chrome
             .count_capsule_box(count, width, self.theme.title_height);
@@ -612,6 +629,7 @@ impl FenceViewState {
     pub(super) fn press_hit(&self, p: PressTarget, x_px: i32, y_px: i32) -> bool {
         match p {
             PressTarget::Up => self.up_button_at(x_px, y_px),
+            PressTarget::CopyPath => self.copy_path_at(x_px, y_px),
             PressTarget::Chevron => self.chevron_at(x_px, y_px),
             PressTarget::Header(c) => self.header_hit(x_px, y_px) == Some(c),
             PressTarget::Item(i) => self.hit_item(x_px, y_px) == Some(i),
