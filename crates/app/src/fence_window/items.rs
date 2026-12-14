@@ -411,8 +411,10 @@ impl FenceViewState {
                     n.fade_waits = o.fade_waits;
                     n.icon_waited = o.icon_waited;
                     n.icon_stand_in = o.icon_stand_in;
-                    n.label = o.label;
-                    n.label_wide = o.label_wide;
+                    if n.caption == o.caption {
+                        n.label = o.label;
+                        n.label_wide = o.label_wide;
+                    }
                     n.icon_failed = o.icon_failed;
                     n.type_label = o.type_label;
                     if o.mtime == n.mtime {

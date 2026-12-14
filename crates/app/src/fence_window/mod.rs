@@ -598,6 +598,8 @@ impl BackdropSets {
 #[derive(Clone, Debug)]
 pub struct ItemView {
     pub tag: u8,
+    pub caption: Option<String>,
+    pub detail: Option<String>,
     pub id: ItemId,
     pub path: PathBuf,
     pub name: String,
@@ -719,6 +721,8 @@ impl ItemView {
             is_folder,
             icon_key,
             tag: 0,
+            caption: None,
+            detail: None,
             icon_only,
             created,
             mtime,

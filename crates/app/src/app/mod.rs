@@ -3701,6 +3701,7 @@ impl App {
         // 脚本栅栏: the first results, without waiting for the minute.
         app.run_due_scripts();
         // 智能栅栏: the first search, likewise.
+        app.track_library();
         app.run_all_smart("startup");
         window::set_coalescable_timer(app.control.hwnd(), TIMER_WALLPAPER_POLL, 5_000, 500);
         sync_desktops_differ(app.control.hwnd(), &desktops_differ);
@@ -3943,6 +3944,7 @@ impl App {
         self.run_due_scripts();
         // 智能栅栏: files age out of a time window, Everything may have started or stopped,
         // and a folder without a watcher changes unseen.
+        self.track_library();
         self.run_all_smart("minute");
         for w in self.fences.values() {
             w.refresh_activity_day();

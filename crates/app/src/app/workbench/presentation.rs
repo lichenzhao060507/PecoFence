@@ -1,0 +1,217 @@
+use super::*;
+use pecofence_core::{Fence, Item};
+pub(super) fn paper_key(i: &Item) -> (String, u64) {
+    (
+        i.path()
+            .and_then(|p| Path::new(p).file_name())
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_else(|| i.display_name.to_lowercase()),
+        i.size,
+    )
+}
+fn title(raw: &str) -> String {
+    let stem = Path::new(raw)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(raw);
+    let mut text = stem.trim();
+    if let Some((label, rest)) = text.split_once("--")
+        && label.contains("文献")
+    {
+        text = rest.trim_start_matches('-');
+    }
+    let mut parts = text.splitn(3, ' ');
+    if let (Some(n), Some(method), Some(rest)) = (parts.next(), parts.next(), parts.next())
+        && (2..=4).contains(&n.len())
+        && n.bytes().all(|b| b.is_ascii_digit())
+        && method.chars().count() < 40
+        && (method.contains('+')
+            || method
+                .chars()
+                .any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)))
+        && rest.chars().count() >= 8
+    {
+        text = rest;
+    }
+    if text.is_empty() {
+        return raw.to_owned();
+    }
+    text.trim().to_owned()
+}
+impl Library {
+    pub(super) fn pinned(&self, path: &str) -> bool {
+        !self.extra.pins.is_empty() && self.extra.pins.contains(&key(path))
+    }
+    pub(in crate::app) fn displays<'a>(
+        &self,
+        mut items: Vec<&'a Item>,
+        f: &Fence,
+        options: &pecofence_core::workbench::Workbench,
+    ) -> Vec<(&'a Item, Option<String>, Option<String>)> {
+        let template = f.smart.as_ref().and_then(|s| s.template.as_deref());
+        let papers = template == Some("papers");
+        let tags = template == Some("tagged");
+        if !self.extra.pins.is_empty() || tags {
+            items.sort_by_cached_key(|it| {
+                let p = it.path().unwrap_or("");
+                (!self.pinned(p), if tags { self.tag(p) } else { 0 })
+            });
+        }
+        let mut counts = HashMap::new();
+        if papers && options.fold_papers {
+            for it in &items {
+                *counts.entry(paper_key(it)).or_insert(0usize) += 1;
+            }
+        }
+        let mut seen = HashSet::new();
+        items
+            .into_iter()
+            .filter_map(|it| {
+                let p = it.path().unwrap_or("");
+                let pin = self.pinned(p);
+                let memo = if self.extra.notes.is_empty() {
+                    None
+                } else {
+                    self.extra.notes.get(&key(p))
+                };
+                if !papers && !tags && !pin && memo.is_none() {
+                    return Some((it, None, None));
+                }
+                let mut text = String::new();
+                let mut detail = String::new();
+                if pin {
+                    text.push_str("↑ ");
+                }
+                if tags {
+                    text.push_str(match self.tag(p) {
+                        1 => "待处理  ",
+                        2 => "进行中  ",
+                        3 => "已完成  ",
+                        _ => "",
+                    });
+                }
+                if papers {
+                    let k = paper_key(it);
+                    if let Some(&n) = counts.get(&k)
+                        && n > 1
+                    {
+                        if !self.unfolded.contains(&k) {
+                            if !seen.insert(k) {
+                                return None;
+                            }
+                            text.push_str(&format!("×{n}  "));
+                            detail.push_str("同名同大小候选，右键展开各路径\n");
+                        } else if let Some(folder) = Path::new(p).parent() {
+                            let short = folder
+                                .ancestors()
+                                .filter_map(|p| p.file_name()?.to_str())
+                                .filter(|s| !s.eq_ignore_ascii_case("pdf") && *s != "文献")
+                                .take(2)
+                                .collect::<Vec<_>>();
+                            text.push_str(&format!("〔{}〕 ", short.join(" / ")));
+                        }
+                    }
+                    detail.push_str(p);
+                }
+                if let Some(note) = memo {
+                    if !detail.is_empty() {
+                        detail.push('\n');
+                    }
+                    detail.push_str(&format!("备注 · {note}"));
+                    let preview = note.chars().take(12).collect::<String>();
+                    text.push_str(&format!(
+                        "〔{preview}{}〕 ",
+                        if note.len() > preview.len() {
+                            "…"
+                        } else {
+                            ""
+                        }
+                    ));
+                }
+                if papers && options.short_titles {
+                    text.push_str(&title(
+                        Path::new(p)
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or(&it.display_name),
+                    ));
+                } else {
+                    text.push_str(&it.display_name)
+                }
+                Some((it, Some(text), (!detail.is_empty()).then_some(detail)))
+            })
+            .collect()
+    }
+}
+impl App {
+    pub(super) fn is_paper_view(&self, fence: FenceId) -> bool {
+        let active = self.state.active_tab_of(self.state.host_of(fence));
+        self.state.config.settings.workbench.fold_papers
+            && self
+                .state
+                .smart_spec(active)
+                .and_then(|s| s.template.as_deref())
+                == Some("papers")
+    }
+}
+#[test]
+fn workspace_titles() {
+    assert_eq!(
+        title("51 情景分析+预测 Beyond PUE and efficiency.pdf"),
+        "Beyond PUE and efficiency"
+    );
+    assert_eq!(title("参考文献---参考标题.pdf"), "参考标题");
+    assert_eq!(title("Research in 2024.pdf"), "Research in 2024");
+}
+
+#[test]
+fn workspace_fold_and_pin() {
+    use pecofence_core::{Anchor, FenceKind, IconKey, ItemKey, NormGeometry, Origin};
+    let item = |path: &str, size| Item {
+        id: uuid::Uuid::new_v4(),
+        key: ItemKey::from_path(path),
+        origin: Origin::Namespace,
+        display_name: "Paper.pdf".into(),
+        file_id: None,
+        created: 0,
+        mtime: 0,
+        is_folder: false,
+        attrs: 0,
+        icon_key: IconKey::ByExt("pdf".into()),
+        orphaned_since: None,
+        size,
+        open_count: 0,
+        last_opened: None,
+        path: Some(path.into()),
+    };
+    let a = item(r"D:\One\Paper.pdf", 40);
+    let b = item(r"D:\Two\Paper.pdf", 40);
+    let c = item(r"D:\Three\Paper.pdf", 50);
+    let mut lib = Library::load(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+    lib.extra.pins.insert(key(b.path().unwrap()));
+    let mut fence = Fence::new(
+        "papers",
+        FenceKind::Virtual,
+        NormGeometry {
+            monitor: String::new(),
+            x: 0.,
+            y: 0.,
+            w: 300.,
+            h: 200.,
+            work_w: 900.,
+            work_h: 600.,
+            anchor: Anchor::LeftTop,
+        },
+    );
+    fence.smart = Some(pecofence_core::smart::SmartSpec {
+        template: Some("papers".into()),
+        ..Default::default()
+    });
+    let opts = Default::default();
+    let flat = lib.displays(vec![&a, &b, &c], &fence, &opts);
+    assert_eq!(flat.len(), 2);
+    assert_eq!(flat[0].0.id, b.id);
+    assert!(flat[0].1.as_ref().unwrap().contains("×2"));
+    lib.unfolded.insert(paper_key(&a));
+    assert_eq!(lib.displays(vec![&a, &b, &c], &fence, &opts).len(), 3);
+}

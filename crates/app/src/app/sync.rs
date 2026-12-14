@@ -1043,6 +1043,9 @@ impl App {
             match ev {
                 FsEvent::RenamedOld(p) => pending_old = Some(p.clone()),
                 FsEvent::RenamedNew(new) => {
+                    if let Some(old) = pending_old.as_deref() {
+                        self.library_rename(old, new);
+                    }
                     if let Some(old) = pending_old.take()
                         && self.state.rename_item(&old, new)
                     {

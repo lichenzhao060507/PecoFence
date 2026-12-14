@@ -313,9 +313,11 @@ impl App {
             })
             .collect();
         let matched = started.elapsed();
-        let views: Vec<ItemView> = kept
+        let views: Vec<ItemView> = self
+            .workbench
+            .displays(kept, fence, &self.state.config.settings.workbench)
             .into_iter()
-            .map(|it| {
+            .map(|(it, caption, detail)| {
                 let path = PathBuf::from(it.path().unwrap_or(""));
                 let (_, icon_only) = crate::icons::icon_key_for(&path, it.is_folder, it.mtime);
                 let mut view = ItemView::new(
@@ -329,6 +331,8 @@ impl App {
                     it.mtime,
                     it.size,
                 );
+                view.caption = caption;
+                view.detail = detail;
                 if self.state.config.settings.workbench.tags {
                     view.tag = self.workbench.tag(it.path().unwrap_or(""));
                 }
@@ -1461,6 +1465,7 @@ impl App {
     /// The file is renamed (`rename_on_disk`): the item table, the views and a folder fence's
     /// ids follow.
     fn renamed(&mut self, item: ItemId, old: &Path, new: &Path, same: bool) {
+        self.library_rename(old, new);
         // The item table is ahead of every listing of the desktop that was read before this
         // rename: one that is on its way (`DesktopListing::syncs`) is thrown away and the
         // folders are listed again. Taken up, it had the file under its old name: the renamed

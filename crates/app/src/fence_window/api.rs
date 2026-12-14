@@ -1046,6 +1046,8 @@ impl FenceWindow {
                 && v.items.iter().zip(items).all(|(a, b)| {
                     a.id == b.id
                         && a.tag == b.tag
+                        && a.caption == b.caption
+                        && a.detail == b.detail
                         && a.name == b.name
                         && a.path == b.path
                         && a.is_folder == b.is_folder

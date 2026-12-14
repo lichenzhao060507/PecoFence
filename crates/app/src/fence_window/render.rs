@@ -1764,7 +1764,7 @@ impl FenceViewState {
                 // selected item never unfolds.
                 ViewLayout::Icons if self.label_lines == 0 => (item.name.clone(), false),
                 ViewLayout::Icons => pecofence_render::text::fit_lines_wider(
-                    &item.name,
+                    item.caption.as_deref().unwrap_or(&item.name),
                     &self.chrome.label_format(),
                     label_w.max(1.0),
                     wide_w.max(1.0),
@@ -1772,7 +1772,7 @@ impl FenceViewState {
                 ),
                 _ => (
                     pecofence_render::text::fit_width(
-                        &item.name,
+                        item.caption.as_deref().unwrap_or(&item.name),
                         &self.chrome.row_format(),
                         label_w,
                     ),

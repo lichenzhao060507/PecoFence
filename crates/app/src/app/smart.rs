@@ -586,6 +586,7 @@ impl App {
     /// `TIMER_SMART_READ`: the workers that finished (folder reads, checked Everything
     /// answers). A result a newer run replaced meanwhile is dropped.
     pub(super) fn drain_smart_reads(&mut self) {
+        self.finish_tracking();
         while let Ok(r) = self.smart.read_rx.try_recv() {
             let again = self.smart.reading.remove(&r.id).unwrap_or(false);
             let current = self.smart.runs.get(&r.id).and_then(|run| run.read) == Some(r.seq);
@@ -1487,6 +1488,12 @@ impl App {
             source => source,
         };
         let empty = Some(match source {
+            SmartSource::Folder
+                if spec.template.as_deref() == Some("tagged")
+                    && self.state.config.settings.workbench.tags =>
+            {
+                "在任意分区右键文件，选择「颜色标签」。"
+            }
             _ if !self
                 .state
                 .config

@@ -756,7 +756,7 @@ impl App {
             self.shell_host.borrow_mut().menu_closed(part.id);
         }
         match cmd {
-            workbench::FAVORITE..=workbench::FORGET => self.library_action(cmd, &items),
+            workbench::FAVORITE..=workbench::FOLD => self.library_action(cmd, &items),
             CMD_ITEM_OPEN if !self.confirm_many_opens(fence, items.len()) => {}
             CMD_ITEM_OPEN => {
                 // Several folders cannot all open inside the fence: Explorer gets each.
@@ -1036,7 +1036,7 @@ impl App {
         // work as there (right-click, then M).
         .key('O')
         .default_item(CMD_ITEM_OPEN);
-        self.library_menu(&menu, items);
+        self.library_menu(&menu, fence, items);
         if admin {
             menu.item(
                 CMD_ITEM_RUNAS,

@@ -304,6 +304,10 @@ impl FenceViewState {
             TipTarget::Item(i) => {
                 let it = self.items.get(i)?;
                 let mut s = it.name.clone();
+                if let Some(detail) = &it.detail {
+                    s.push_str("\n");
+                    s.push_str(detail);
+                }
                 // A shortcut: what it is for or where it leads, as in Explorer. The size and
                 // the date of the link file itself say nothing about the program.
                 let is_link = !it.is_folder

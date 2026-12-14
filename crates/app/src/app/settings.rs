@@ -868,6 +868,7 @@ impl App {
             "locale": localization["locale"],
             "translations": localization["translations"],
             "settings": self.state.config.settings,
+            "fileMemo":self.memo_state(),
             "desktopIconsHidden": pecofence_platform::shell_icons::desktop_icons_hidden(),
             "rules": self.state.config.rules,
             "fences": fences,
@@ -1106,6 +1107,7 @@ impl App {
             return;
         };
         match v.get("type").and_then(|t| t.as_str()) {
+            Some("finishMemo") => self.finish_memo(&v),
             Some("clearWorkbenchRecent") => self.clear_recent(),
             Some("ready") => {
                 // The first `ready` of a window: how long WebView2 took to show the page.
@@ -1921,6 +1923,9 @@ impl App {
                 self.restart_disk_widget();
             }
             self.refresh_all();
+            for host in self.fences.keys().copied().collect::<Vec<_>>() {
+                self.apply_portal_deco(host);
+            }
             self.refresh_visuals(true);
         }
         self.refresh_language();
