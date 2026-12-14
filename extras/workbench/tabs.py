@@ -1,11 +1,8 @@
 """Optional DeskPlan panel pages. The host retains its own paths and task editor."""
 import datetime as dt
 import json
-import base64
-import tempfile
 import threading
 import queue
-import atexit
 from functools import cache
 from snapshot import note, Watch, agenda_paths, daily as daily_note
 from pathlib import Path
@@ -76,49 +73,52 @@ def elapsed_text(seconds):
     return f'{mins} 分钟' if mins or not seconds else '不足 1 分钟'
 
 
-def start_reader(events):
-    proc = subprocess.Popen([str(HERE/'clip-history.exe')], stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            creationflags=subprocess.CREATE_NO_WINDOW)
-    def read():
-        try:
-            for raw in proc.stdout:
-                events.put((proc, json.loads(raw)))
-                del raw
-        finally:
-            events.put((proc, {'status':'Closed'}))
-    threading.Thread(target=read, daemon=True).start()
-    return proc
+class Sources:
+    """One coherent revision for both task views. Clock ticks never wait on note I/O."""
+    def __init__(self):
+        self.watch = Watch(ROOT)
+        self.lock = threading.RLock()
+        self.epoch = 0
+
+    def refresh(self):
+        if self.watch.changed(now().date()):
+            for read in (host.tasks, host.plan, host.rows, daily_note, deadlines, note, agenda_paths):
+                read.cache_clear()
+            self.epoch += 1
 
 
 class Pages(host.Panel):
-    def __init__(self,kind):
+    def __init__(self,kind,sources=None):
         super().__init__(kind)
         self.section = 'home'
-        self.events = queue.SimpleQueue()
-        self.reader = self.pending = None
-        self.last_clip = []
-        self.pictures = None
-        self.caption = None
-        self.watch = None
-        if kind != 'clock':
-            self.watch = Watch(ROOT)
-            atexit.register(self.watch.close)
-        self.hide_at = 0
-        self.remove_confirm = None
+        self.sources = sources or Sources()
+        self.caption = self.remove_confirm = None
+        self.epoch = -1
 
-    def show(self):
+    def nav(self):
+        return line(*(btn(label,'page-'+page,self.section==page,V if page=='home' else A)
+                      for page,label in PAGES[self.kind]))
+
+    def show(self, pending=None):
+        if self.kind=='clock':
+            return self.render()
+        # Publish navigation before waiting for an in-progress or invalidated scan.
+        if pending and not self.sources.lock.acquire(blocking=False):
+            pending()
+            pending = None
+        elif pending:
+            self.sources.lock.release()
+        with self.sources.lock:
+            self.sources.refresh()
+            if self.epoch != self.sources.epoch:
+                if pending:
+                    pending()
+                self.epoch = self.sources.epoch
+                self.caption = None
+            return self.render()
+
+    def render(self):
         self.actions = {}
-        if self.pending and time.monotonic() >= self.timeout:
-            self.close_reader()
-            self.tell('读取超时，请刷新。',45)
-        if self.section=='clip' and time.monotonic()>=self.hide_at:
-            self.handle('page-home')
-        if self.section!='clip' and self.watch and self.watch.changed(now().date()):
-            for read in (host.tasks, host.plan, host.rows, daily_note, deadlines, note, agenda_paths):
-                if hasattr(read, 'cache_clear'):
-                    read.cache_clear()
-            self.caption = None
         if self.section=='home':
             out = getattr(self,self.kind)()
             if self.kind=='today':
@@ -142,19 +142,16 @@ class Pages(host.Panel):
         elif self.section in ('stats','heat'):
             self.clock()  # Continue advancing the timer and recording completed sessions.
             out = self.stats() if self.section=='stats' else self.heat()
-        elif self.section=='clip':
-            out = self.clips()
         else:
             out = self.dates()
-        nav = line(*(btn(label,'page-'+page,self.section==page,V if page=='home' else A) for page,label in PAGES[self.kind]))
         if time.time()<self.until and self.notice:
             out.insert(0,cell(self.notice,'',O,'bold=true'))
-        result = [nav,' | pane='+self.section+' hidden=true','---']+out[:287]
+        result = [self.nav(),' | pane='+self.section+' hidden=true','---']+out[:287]
         try:
             minute = now().replace(second=0, microsecond=0)
-            if self.section!='clip' and (self.kind=='clock' or not self.caption or self.caption[0]!=minute):
+            if self.kind=='clock' or not self.caption or self.caption[0]!=minute:
                 self.caption = minute, self.summary()
-            summary = self.caption[1] if self.caption else ''
+            summary = self.caption[1]
         except Exception:
             # An inaccessible task source must not disable panel actions.
             summary = ''
@@ -167,11 +164,7 @@ class Pages(host.Panel):
         day = current.date()
         iso = day.isoformat()
         if self.kind=='clock':
-            if hasattr(self,'timer_state'):
-                state, count = self.timer_state, self.timer_count
-            else:
-                state = get('timer.json',host.timer_default())
-                count = insights.totals(get('sessions.json',[]),day,ZONE)[day][1]
+            state, count = self.timer_state, self.timer_count
             return headlines.timer_caption(state,host.elapsed(state,time.time()),count)
         if self.kind=='focus':
             entries = {}
@@ -275,94 +268,17 @@ class Pages(host.Panel):
             out.append(cell(f'{bad} 个来源暂不可用','',O))
         return out
 
-    def close_reader(self):
-        proc, self.reader, self.pending = self.reader, None, None
-        if proc and proc.poll() is None:
-            proc.kill()
-
-    def clear_clips(self):
-        if self.pending:
-            self.close_reader()
-        self.last_clip.clear()
-        if self.pictures:
-            self.pictures.cleanup()
-            self.pictures = None
-
-    def request(self, command):
-        self.clear_clips()
-        self.notice = ''
-        self.hide_at = time.monotonic()+45
-        self.until = 0
-        self.pending = command.split(' ',1)[0]
-        self.timeout = time.monotonic()+9
-        try:
-            if not self.reader or self.reader.poll() is not None:
-                self.reader = start_reader(self.events)
-            self.reader.stdin.write((command+'\n').encode('utf8'))
-            self.reader.stdin.flush()
-        except OSError:
-            self.close_reader()
-            self.tell('剪贴板助手不可用，请刷新。')
-
-    def receive(self, proc, data):
-        # Discard replies queued before a tab switch, refresh or timeout.
-        if proc is not self.reader or not self.pending:
-            return
-        status = data['status']
-        op = self.pending
-        if status!='More':
-            self.pending = None
-        if op=='copy':
-            self.handle('page-home')
-            self.tell('已复制到剪贴板' if status=='Success' else '条目已变化或不可用，请刷新。')
-        elif status not in ('Success','More'):
-            self.tell('系统历史不可用，请检查 Windows 剪贴板历史开关。',45)
-        else:
-            for item in data.get('entries',[]):
-                blob = item.pop('thumb',None)
-                if blob:
-                    if not self.pictures:
-                        self.pictures = tempfile.TemporaryDirectory(prefix='PecoPreview-',ignore_cleanup_errors=True)
-                    path = Path(self.pictures.name) / f'{len(self.last_clip)}.png'
-                    path.write_bytes(base64.b64decode(blob,validate=True))
-                    item['path'] = path
-                self.last_clip.append(item)
-
-    def clips(self):
-        out = [line(cell(f'剪贴板  {len(self.last_clip)}','',V,'fill=true'),btn('刷新','reload'),btn('收起','page-home',False,S))]
-        for rec in self.last_clip:
-            key = self.key('recopy',rec['id'])
-            preview = []
-            if 'path' in rec:
-                preview.append(cell('',key,G,f'image="{rec["path"]}" width=116 height=64'))
-            label = esc(rec.get('sample') or '') or '空白内容'
-            out.append(line(*preview,cell(label,key,G,'fill=true tooltip="'+label+'"'),cell(esc(rec['stamp']),key,B)))
-        if self.pending:
-            out.append(cell('复制中…' if self.pending=='copy' else '读取中…','',S))
-        elif not self.last_clip and (not self.notice or time.time()>=self.until):
-            out.append(cell('暂无可显示的条目。','',S))
-        return out
-
     def handle(self,act):
-        if isinstance(act,tuple):
-            return self.receive(*act)
-        if act.startswith('page-') and act[5:] in dict(PAGES[self.kind]):
+        if act in ('@copied','@expired'):
+            self.tell('已复制到剪贴板' if act=='@copied' else '条目已变化或不可用，请刷新。')
+            return
+        if act.startswith('page-') and act[5:] in dict(PAGES[self.kind]) and act!='page-clip':
             self.section=act[5:]
             self.until=0
-            if self.section=='clip':
-                self.request('preview')
-            else:
-                self.clear_clips()
             return
         if act=='detail' and self.kind=='clock':
             self.section='home'
             self.history=True
-            return
-        if self.section=='clip':
-            if act=='reload':
-                self.request('preview')
-            elif act in self.actions and self.actions[act][0]=='recopy':
-                self.request('copy '+self.actions[act][1][0])
             return
         if self.section=='count' and act=='newDate':
             if not self.child or self.child.poll() is not None:
@@ -380,62 +296,91 @@ class Pages(host.Panel):
                 self.remove_confirm=(key,time.time()+6)
                 self.tell('再次点击确认移除',6)
             return
-        if self.watch and act=='refresh':
-            self.watch.version = None
-        try:
-            super().handle(act)
-        except Exception:
-            if self.watch:
-                self.watch.version = None
-            raise
+        if act=='refresh':
+            with self.sources.lock:
+                self.sources.watch.version = None
+        super().handle(act)
 
 
-def run(kind):
-    panel = Pages(kind)
-    def read():
-        for line in sys.stdin:
-            panel.events.put(line.strip())
-        panel.events.put(None)
-    threading.Thread(target=read,daemon=True).start()
-    if kind=='focus':
-        try:
-            panel.reader = start_reader(panel.events)
-        except OSError:
-            pass  # Retry on demand.
-    last = 0
-    previous = revision = None
-    try:
+def run():
+    # Each logical stream has its own action queue. Publish only whole frames.
+    sources = Sources()
+    output = threading.Lock()
+    queues = {}
+    threads = []
+
+    def worker(kind, inbox):
+        panel = Pages(kind,sources)
+        previous = revision = None
+        last, opened = 0, True
+        notice_until = 0
+
+        def emit(text):
+            with output:
+                print(json.dumps((kind,text),ensure_ascii=False),flush=True)
+
+        def waiting():
+            frame = panel.nav()+'\n | pane='+panel.section+' hidden=true\n---\n读取中… | color=#B8BEC7'
+            if panel.caption:
+                frame += '\n@summary '+panel.caption[1]+' | hidden=true'
+            emit(frame)
+
         while True:
+            active = kind=='clock' and revision and revision.get('start')
+            delay = 1 if active else 2 if notice_until else 25 if opened else 60
             try:
-                act = panel.events.get(timeout=.5)
+                act = inbox.get(timeout=max(.05,min(1 if opened else 4,last+delay-time.monotonic())))
             except queue.Empty:
                 act = ''
             if act is None:
-                break
+                return
+            if act in ('@open','@rolled'):
+                opened = act=='@open'
+                if not opened:
+                    continue
+            if act=='@attach':
+                previous = None
+            switch = act.startswith('page-') or act in ('plan','late','next')
             try:
                 rev = get('timer.json',{}) if kind=='clock' else get('revision.json',0)
-                interval = 2 if panel.until>last or panel.section=='clip' else 25
-                if kind=='clock' and rev.get('start'):
-                    interval = .9
-                if not act and revision==rev and time.time()-last<interval:
+                if not act and revision==rev and time.monotonic()-last<delay-.01:
                     continue
-                if act:
+                if act and act not in ('@attach','@open'):
                     try:
                         panel.handle(act)
                     except Exception:
+                        with sources.lock:
+                            sources.watch.version = None
                         panel.tell('记录已变化或暂不可写，已重新读取')
-                out = panel.show()
-                revision, last = rev, time.time()
+                out = panel.show(waiting if switch else None)
+                revision = rev
             except Exception:
                 out = '暂时无法读取，请点击重试 | action=refresh'
-            if out!=previous:
-                print('~~~\n'+out,flush=True)
+            if out!=previous or switch:
+                emit(out)
                 previous = out
+            notice_until = panel.until if panel.until>time.time() else 0
+            last = time.monotonic()
+
+    try:
+        for raw in sys.stdin:
+            kind,sep,act=raw.rstrip('\r\n').partition('\t')
+            if kind not in PAGES or not sep:
+                continue
+            if kind not in queues:
+                queues[kind]=queue.SimpleQueue()
+                t=threading.Thread(target=worker,args=(kind,queues[kind]),daemon=True)
+                t.start()
+                threads.append(t)
+            queues[kind].put(act)
     finally:
-        panel.clear_clips()
-        panel.close_reader()
+        for inbox in queues.values():
+            inbox.put(None)
+        for t in threads:
+            t.join()
+        sources.watch.close()
 
 
 if __name__=='__main__':
     sys.stdout.reconfigure(newline=chr(10))
-    run(sys.argv[1])
+    run()

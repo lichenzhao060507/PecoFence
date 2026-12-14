@@ -6220,6 +6220,22 @@ impl FenceChrome {
                 if in_band {
                     tops.push(y + offset - band_y0);
                 }
+                // Single-line flexible rows cannot wrap. Off screen only their pitch
+                // matters: avoid creating text layouts, brushes, and invisible hit boxes.
+                if in_band
+                    && row.cells.iter().any(|c| c.fill || c.slider.is_some())
+                    && !row.cells.iter().any(|c| c.under)
+                {
+                    let h = row
+                        .cells
+                        .iter()
+                        .filter_map(|c| c.image.as_ref())
+                        .fold(line_h, |h, p| h.max(p.height.max(8.0)));
+                    if !script_row_in_view(true, band_top, height, y, h) {
+                        y += h + 2.0 * SCRIPT_ROW_PAD_Y;
+                        continue;
+                    }
+                }
                 let h = self.draw_script_cells(
                     session,
                     theme,

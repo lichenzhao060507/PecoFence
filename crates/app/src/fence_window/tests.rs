@@ -2102,6 +2102,15 @@ fn wheel_over_tabs_steps_and_stops_at_the_ends() {
 /// Hover switching aims at another tab only: not the active one, not with the setting off,
 /// a single tab, a title rename open, or no tab under the pointer.
 #[test]
+fn workspace_tab_reflow_requires_real_pointer_motion() {
+    let anchor = (-1132, 720);
+    assert!(!pointer_left_anchor(anchor, -1132, 720));
+    assert!(!pointer_left_anchor(anchor, -1135, 723));
+    assert!(pointer_left_anchor(anchor, -1127, 720));
+    assert!(pointer_left_anchor(anchor, -1132, 700));
+}
+
+#[test]
 fn hover_switches_only_to_another_tab() {
     assert_eq!(hover_switch_target(Some(2), 0, 3, true, false), Some(2));
     assert_eq!(hover_switch_target(Some(0), 0, 3, true, false), None);

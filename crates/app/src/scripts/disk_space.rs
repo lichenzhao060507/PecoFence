@@ -70,6 +70,7 @@ pub(super) fn start(
         })
         .map_err(|e| Outcome::NotStarted(e.to_string()))?;
     Ok(Stream {
+        panel: None,
         job: None,
         input: None,
         _stop: Some(stop),

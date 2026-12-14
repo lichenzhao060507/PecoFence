@@ -4859,6 +4859,7 @@ impl App {
             Command::CancelCut => self.cancel_cut(),
             Command::EndItemSelection { except } => self.end_item_selection(except),
             Command::RaiseForHover(hwnd) => {
+                self.sync_panel_visibility();
                 let above_windows = self.can_raise_hover_front(hwnd);
                 if let Some(a) = self.anchor.borrow_mut().as_mut() {
                     a.raise_for_hover(hwnd, above_windows);
@@ -4874,6 +4875,7 @@ impl App {
             Command::ZoomEnded(fence) => self.apply_auto_height(fence),
             Command::DropRoomResized(fence) => self.follow_drop_room(fence),
             Command::EndHoverRaise(hwnd) => {
+                self.sync_panel_visibility();
                 if let Some(a) = self.anchor.borrow_mut().as_mut() {
                     a.end_hover_raise(hwnd);
                 }

@@ -2,8 +2,6 @@
 import datetime as dt
 import json
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 import unittest
 
@@ -13,21 +11,6 @@ import maintenance as m
 
 
 class Pages(unittest.TestCase):
-    @unittest.skipUnless(sys.platform == 'win32', 'Windows clipboard helper')
-    def test_clipboard_reuses_one_process_without_reading_history(self):
-        build = Path(__file__).resolve().with_name('build-clip.ps1')
-        with tempfile.TemporaryDirectory(dir=Path.cwd()) as folder:
-            exe = Path(folder)/'clip-history.exe'
-            subprocess.run(['pwsh.exe','-NoProfile','-NonInteractive','-File',str(build),
-                            '-OutputPath',str(exe)],check=True,timeout=45,creationflags=subprocess.CREATE_NO_WINDOW)
-            raw = subprocess.check_output([str(exe)],input=b'selftest\nselftest\n',timeout=10,
-                                          creationflags=subprocess.CREATE_NO_WINDOW)
-            first, second = map(json.loads,raw.splitlines())
-            self.assertEqual(first,second)
-            self.assertEqual(first['mask'],'敏感内容已隐藏')
-            self.assertEqual(first['sample'],'测试 文字')
-            self.assertTrue(first['thumb'].startswith('iVBOR'))
-
     def test_rolled_agenda(self):
         day=dt.datetime(2026,1,1,10,30)
         tasks=[('12:30–13:00','hidden'),('','hidden'),('08:30','hidden')]

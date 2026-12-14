@@ -381,7 +381,11 @@ impl App {
         }
     }
 
-    fn push_single_tool_view(&self, host: FenceId, prepared: &mut Option<(FenceId, ScriptView)>) {
+    fn push_single_tool_view(
+        &self,
+        host: FenceId,
+        prepared: &mut Option<(FenceId, std::rc::Rc<ScriptView>)>,
+    ) {
         let Some(w) = self.fences.get(&host) else {
             return;
         };
@@ -406,36 +410,24 @@ impl App {
                     w.set_script(None);
                     return;
                 }
-                let mut view = if let Some((id, view)) = prepared.as_ref()
-                    && *id == shown
-                {
-                    view.clone()
-                } else {
-                    let v = self.script_view(shown);
-                    if self.state.config.settings.workbench.mirror_widgets
-                        && host == shown
-                        && self
-                            .state
-                            .config
-                            .settings
-                            .workbench
-                            .mirror_sources
-                            .values()
-                            .any(|id| *id == shown)
-                    {
-                        *prepared = Some((shown, v.clone()));
-                    }
-                    v
-                };
-                // Keep navigation in row zero, never project preview content onto the other display.
+                if prepared.as_ref().is_none_or(|(id, _)| *id != shown) {
+                    *prepared = Some((shown, std::rc::Rc::new(self.script_view(shown))));
+                }
+                let view = &prepared.as_ref().unwrap().1;
+                // Never clone private rows for the other display.
                 if self.script_runs.clipboard_window != Some(host)
                     && matches!(self.script_runs.last.get(&shown),Some((Outcome::Done(t),_)) if clipboard_screen(t))
                 {
-                    view.rows.truncate(1);
-                    view.footer.clear();
-                    view.footer_short.clear();
+                    w.set_script(Some(ScriptView {
+                        rows: view.rows.first().cloned().into_iter().collect(),
+                        caption: view.caption.clone(),
+                        footer: String::new(),
+                        footer_short: String::new(),
+                        quiet: false,
+                    }));
+                } else {
+                    w.set_shared_script(Some(view.clone()));
                 }
-                w.set_script(Some(view));
             }
         }
     }
@@ -564,6 +556,23 @@ impl App {
         }
     }
 
+    /// Update once per transition, including visible mirrors. No polling timer.
+    pub(super) fn sync_panel_visibility(&mut self) {
+        for (&id, (_, _, stream)) in &mut self.script_runs.streams {
+            let open = |k| self.fences.get(&k).is_some_and(|w| !w.rolled_at_rest());
+            let visible = open(id)
+                || self
+                    .state
+                    .config
+                    .settings
+                    .workbench
+                    .mirror_sources
+                    .iter()
+                    .any(|(&alias, &owner)| owner == id && open(alias));
+            stream.set_panel_open(visible);
+        }
+    }
+
     /// Runs every script fence whose interval has passed (and those never run yet). Called by
     /// the minute housekeeping, and at once after a change that wants a fresh result.
     pub(super) fn run_due_scripts(&mut self) {
@@ -571,6 +580,7 @@ impl App {
         if !self.state.config.settings.tools.enabled {
             return;
         }
+        self.sync_panel_visibility();
         let now = Instant::now();
         let due: Vec<FenceId> = self
             .state
@@ -670,7 +680,13 @@ impl App {
             }
             return self.push_tool_view(self.state.host_of(id));
         }
-        if crate::scripts::is_streamable(&path) {
+        if self
+            .script_runs
+            .streams
+            .get(&id)
+            .is_some_and(|(p, _, _)| *p == spec.path)
+            || crate::scripts::is_streamable(&path)
+        {
             self.start_stream(id, &spec, action);
             return;
         }

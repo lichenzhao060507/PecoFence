@@ -82,6 +82,11 @@ pub(super) fn wheel_tab_target(cur: usize, n: usize, notches: i32) -> usize {
     (cur as i64 - notches as i64).clamp(0, last) as usize
 }
 
+/// Preserve the anchor through layout changes and small pointer jitter.
+pub(super) fn pointer_left_anchor(origin: (i32, i32), x: i32, y: i32) -> bool {
+    origin.0.abs_diff(x).max(origin.1.abs_diff(y)) >= 5
+}
+
 /// The tab a pointer resting on strip index `hovered` switches to with
 /// `rollUp.switchTabOnHover` (`enabled`): any tab but the active one of a strip with two or
 /// more, unless the title is being renamed.

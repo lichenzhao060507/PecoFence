@@ -305,7 +305,7 @@ impl FenceViewState {
                 let it = self.items.get(i)?;
                 let mut s = it.name.clone();
                 if let Some(detail) = &it.detail {
-                    s.push_str("\n");
+                    s.push('\n');
                     s.push_str(detail);
                 }
                 // A shortcut: what it is for or where it leads, as in Explorer. The size and

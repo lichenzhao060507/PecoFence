@@ -112,7 +112,7 @@ impl Library {
                             totals[&folder]
                         ));
                     } else {
-                        text.push_str("　");
+                        text.push('　');
                     }
                 }
                 if let Some(date) = due {

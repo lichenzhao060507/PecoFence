@@ -436,14 +436,16 @@ pub(super) fn on_timer_tab_hover(
         && let Some(v) = guard.as_mut()
         && let Some(i) = v.tab_hover_switch.take()
     {
+        let pt = window::screen_to_client(hwnd, window::cursor_pos());
         let target = hover_switch_target(
-            v.tab_hover.filter(|&i| v.tab_fully_shown(i)),
+            v.tab_at(pt.x, pt.y).filter(|&i| v.tab_fully_shown(i)),
             v.active_index(),
             v.tabs.len(),
             behavior.switch_tab_on_hover.get(),
             v.title_renaming,
         );
         if !v.retired
+            && v.tab_switch_origin.is_none()
             && target == Some(i)
             && v.pressed.is_none()
             && v.tab_drag.is_none()

@@ -346,6 +346,7 @@ impl FenceWindow {
             wheel_tab_accum: 0,
             wheel_plugin_accum: (None, 0),
             tab_hover_switch: None,
+            tab_switch_origin: None,
             tab_hover_quick: false,
             tab_strip_left: None,
             tab_swap_at_once: false,
@@ -2229,6 +2230,10 @@ impl FenceWindow {
 
     /// 脚本栅栏: the fence being shown is a script fence showing `script`; None = it shows items.
     pub fn set_script(&self, script: Option<ScriptView>) {
+        self.set_shared_script(script.map(Rc::new));
+    }
+
+    pub fn set_shared_script(&self, script: Option<Rc<ScriptView>>) {
         self.with_view(|v| {
             if v.script != script {
                 if script.is_none() {
@@ -3569,6 +3574,9 @@ impl FenceWindow {
     /// its caption. A switch by mouse leaves the new tab without a selection, as before.
     pub fn focus_after_tab_keys(&self) {
         self.with_view(|v| {
+            let pt = window::cursor_pos();
+            v.tab_switch_origin = Some((pt.x, pt.y));
+            v.tab_hover_switch = None;
             if !std::mem::take(&mut v.tab_switch_by_keys) {
                 return;
             }

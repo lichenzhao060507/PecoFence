@@ -268,6 +268,7 @@ pub enum StreamEvent {
 /// A streaming script (`<swiftbar.type>streamable</swiftbar.type>` in its text) that keeps
 /// running; dropping it ends the script and what it started.
 pub struct Stream {
+    panel: Option<deskplan::Panel>,
     /// None for the 电脑状态 example that PecoFence shows itself (see [`unchanged_status`]).
     job: Option<pecofence_platform::job::KillOnCloseJob>,
     /// Lines for the script's input, written by a thread of their own: a script that does not
@@ -401,7 +402,9 @@ fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Ve
     })
 }
 
+mod deskplan;
 pub(crate) mod disk_space;
+mod history;
 
 impl Stream {
     /// Starts `path`; `on_event` gets what to show and the end, on a reader thread.
@@ -416,6 +419,18 @@ impl Stream {
         if let Some(chinese) = unchanged_status(path) {
             return status_screens(chinese, on_event);
         }
+        if let Some(kind) = deskplan::kind(path) {
+            return deskplan::subscribe(path, env, kind, on_event);
+        }
+        Self::process(path, env, false, on_event)
+    }
+
+    fn process(
+        path: &Path,
+        env: &RunEnv,
+        shared: bool,
+        on_event: impl Fn(StreamEvent) + Send + 'static,
+    ) -> Result<Self, Outcome> {
         let mut child = spawn(path, env, true)?;
         // Without a job the script could not be ended with the fence: do not start it.
         let Some(job) = pecofence_platform::job::KillOnCloseJob::new().filter(|j| j.assign(&child))
@@ -453,11 +468,21 @@ impl Stream {
                         line.clear();
                         match reader
                             .by_ref()
-                            .take(MAX_BYTES as u64)
+                            .take(if shared {
+                                2 * 1024 * 1024
+                            } else {
+                                MAX_BYTES as u64
+                            })
                             .read_until(b'\n', &mut line)
                         {
                             Ok(0) | Err(_) => break,
                             Ok(_) => {}
+                        }
+                        if shared {
+                            if let Ok(block) = std::str::from_utf8(&line) {
+                                on_event(StreamEvent::Block(block.to_owned()));
+                            }
+                            continue;
                         }
                         let text = decode(&line);
                         // The lines of a screen that came together are shown together: what
@@ -486,6 +511,7 @@ impl Stream {
             })
             .map_err(|e| Outcome::NotStarted(e.to_string()))?;
         Ok(Self {
+            panel: None,
             job: Some(job),
             input,
             _stop: None,
@@ -493,7 +519,16 @@ impl Stream {
     }
 
     /// Hands `line` (a clicked row's `action=`) to the script's standard input.
+    pub fn set_panel_open(&mut self, open: bool) {
+        if let Some(p) = &mut self.panel {
+            p.set_open(open);
+        }
+    }
+
     pub fn send(&mut self, line: &str) -> bool {
+        if let Some(p) = &self.panel {
+            return p.action(line);
+        }
         let sent = self
             .input
             .as_ref()
@@ -507,6 +542,7 @@ impl Stream {
     /// Closes the script's standard input: a script that watches it ends by itself and may
     /// tidy up first (remove the files it kept only while it ran).
     pub fn close_input(&mut self) {
+        self.panel = None;
         self.input = None;
     }
 
@@ -580,6 +616,7 @@ fn status_screens(
         "script fence: the unchanged 电脑状态 example is shown by PecoFence itself, without PowerShell"
     );
     Ok(Stream {
+        panel: None,
         job: None,
         input: None,
         _stop: Some(stop),

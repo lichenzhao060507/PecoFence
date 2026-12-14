@@ -430,7 +430,7 @@ pub struct FenceViewState {
     pub(super) tool_line_tops: Vec<f32>,
     pub(super) tool_line_step: f32,
     /// 脚本栅栏: the fence shown is a script fence with this output and footer.
-    pub(super) script: Option<ScriptView>,
+    pub(super) script: Option<std::rc::Rc<ScriptView>>,
     /// 网页层: the web plugin's page shown in place of the content.
     pub(super) web: Option<Rc<crate::web_plugin::WebFence>>,
     /// Its clickable rows as last drawn: row index and (left, top, right, bottom) in content
@@ -687,6 +687,8 @@ pub struct FenceViewState {
     pub(super) wheel_plugin_accum: (Option<(usize, usize)>, i32),
     /// The tab TIMER_TAB_HOVER will switch to while the pointer stays on it.
     pub(super) tab_hover_switch: Option<usize>,
+    /// A change to the title contents can move another tab under a stationary mouse.
+    pub(super) tab_switch_origin: Option<(i32, i32)>,
     /// A hover switched a tab of this strip: the next tabs wait `TAB_HOVER_NEXT_MS` only.
     pub(super) tab_hover_quick: bool,
     /// When the pointer left the tabs while `tab_hover_quick` (`TAB_HOVER_NEXT_KEEP`).

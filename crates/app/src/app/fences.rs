@@ -2103,6 +2103,7 @@ impl App {
         }
         if let Some(w) = self.fences.get(&fence) {
             w.set_rolled(rolled);
+            self.sync_panel_visibility();
             if let Some(f) = self.state.fence_mut(fence) {
                 f.rolled_up = rolled;
             }

@@ -298,7 +298,7 @@ impl App {
                 CLEAR => {
                     tags.remove(&key(&path));
                 }
-                CLEAR..=DONE => {
+                n if n > CLEAR && n <= DONE => {
                     tags.insert(key(&path), (cmd - CLEAR) as u8);
                 }
                 _ => {}

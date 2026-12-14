@@ -1,4 +1,4 @@
-"""Read-only task snapshots for a single DeskPlan stream. Edits always use store.py."""
+"""Read-only task snapshots for the shared DeskPlan process. Edits always use store.py."""
 from functools import cache, lru_cache
 import re
 from time import monotonic

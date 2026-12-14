@@ -740,11 +740,17 @@ pub(super) fn on_mousemove(
     // the wait. Once a hover has switched a tab, the next ones follow the pointer after
     // `TAB_HOVER_NEXT_MS`, as Windows' menus and tips do.
     v.note_tab_strip_pointer(tab.is_some());
+    if let Some(origin) = v.tab_switch_origin {
+        let pt = window::cursor_pos();
+        if pointer_left_anchor(origin, pt.x, pt.y) {
+            v.tab_switch_origin = None;
+        }
+    }
     let switch_to = hover_switch_target(
         tab.filter(|&i| v.tab_fully_shown(i)),
         v.active_index(),
         v.tabs.len(),
-        behavior.switch_tab_on_hover.get(),
+        behavior.switch_tab_on_hover.get() && v.tab_switch_origin.is_none(),
         v.title_renaming,
     );
     if switch_to != v.tab_hover_switch {
