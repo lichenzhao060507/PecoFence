@@ -318,7 +318,7 @@ impl App {
             .map(|it| {
                 let path = PathBuf::from(it.path().unwrap_or(""));
                 let (_, icon_only) = crate::icons::icon_key_for(&path, it.is_folder, it.mtime);
-                ItemView::new(
+                let mut view = ItemView::new(
                     it.id,
                     path,
                     it.display_name.clone(),
@@ -328,7 +328,11 @@ impl App {
                     it.created,
                     it.mtime,
                     it.size,
-                )
+                );
+                if self.state.config.settings.workbench.tags {
+                    view.tag = self.workbench.tag(it.path().unwrap_or(""));
+                }
+                view
             })
             .collect();
         // What a list of thousands costs before the window gets it, part by part.
@@ -1546,6 +1550,10 @@ impl App {
     /// Delete key: the shell's own delete (Recycle Bin + its confirmation dialog);
     /// `permanent` = Shift+Delete (the shell's own 永久删除 confirmation).
     pub(super) fn delete_items(&mut self, fence: FenceId, items: &[ItemId], permanent: bool) {
+        if let Some(cmd) = self.collection_remove(fence) {
+            self.library_action(cmd, items);
+            return;
+        }
         // The fence waits only for what the shell is asked to delete (the Recycle Bin and the
         // other special icons stay), and not at all when nothing is.
         let real: Vec<ItemId> = items
@@ -2642,6 +2650,7 @@ impl App {
     /// pointer within 0.4 s, and a second double-click on the same spot opened that one
     /// (stress round 2026-11-27: three double-clicks on one spot opened three programs).
     fn note_opened(&mut self, item: ItemId) {
+        self.remember_open(item);
         self.state.note_opened(item);
         // Saved with the next save: another change's, the one-minute housekeeping's, or the
         // one at the exit. A save 0.8 s after every opened file wrote the whole configuration

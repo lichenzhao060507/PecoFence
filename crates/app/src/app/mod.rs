@@ -104,6 +104,7 @@ mod testscript;
 mod tools;
 mod undo;
 mod updates;
+mod workbench;
 pub(crate) use items::wait_for_opens;
 pub(crate) use updates::{confirm_zip_update, finish_zip_update};
 mod usage;
@@ -539,6 +540,7 @@ pub struct Args {
 type AfterSave = Box<dyn FnMut(&mut App, bool) -> bool>;
 
 pub struct App {
+    workbench: workbench::Library,
     state: AppState,
     ctx: Rc<FenceContext>,
     fences: HashMap<FenceId, FenceWindow>,
@@ -2723,6 +2725,9 @@ impl App {
                 title_on_hover: std::cell::Cell::new(state.config.settings.roll_up.title_on_hover),
                 title_align: std::cell::Cell::new(state.config.settings.title_align),
                 tab_bar: std::cell::Cell::new(state.config.settings.tab_bar),
+                header_activity: std::cell::Cell::new(
+                    state.config.settings.workbench.header_activity,
+                ),
                 label_color: std::cell::Cell::new(state.config.settings.label_color),
                 hide_inactive_scrollbar: std::cell::Cell::new(
                     state.config.settings.roll_up.hide_inactive_scrollbar,
@@ -2836,6 +2841,9 @@ impl App {
         helper_files::install(shell_host.shots());
         helper_drop::install(shell_host.shots(), wake);
         let mut app = App {
+            workbench: workbench::Library::load(
+                state.config_path().with_file_name("workbench-local.json"),
+            ),
             state,
             ctx,
             fences: HashMap::new(),

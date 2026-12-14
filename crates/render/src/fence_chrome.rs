@@ -197,6 +197,7 @@ pub struct ItemCell<'a> {
     pub y: f32,
     pub w: f32,
     pub h: f32,
+    pub tag: u8,
     pub icon_key: &'a str,
     pub icon: Option<&'a Image>,
     pub label: &'a str,
@@ -250,6 +251,7 @@ pub struct RowColumns {
 pub struct RowCell<'a> {
     pub y: f32,
     pub h: f32,
+    pub tag: u8,
     pub icon_key: &'a str,
     pub icon: Option<&'a Image>,
     pub name: &'a str,
@@ -4674,6 +4676,7 @@ impl FenceChrome {
                     rows.icon_size,
                     3.0,
                 )?;
+                draw_file_tag(session, row.tag, icon_x, icon_y, rows.icon_size, alpha)?;
                 let text_x = icon_x + rows.icon_size + 8.0;
                 let name_w = (cols.name_x + cols.name_w - text_x).max(0.0);
                 // Contrast follows each visible text cell, not the average of the whole
@@ -5280,6 +5283,35 @@ pub struct ScriptCellDraw<'a> {
 const PLUGIN_BLUR_DIP: f32 = 4.0;
 
 /// A plugin's colour (a name or `#rrggbb`) in the shade for `theme`'s plate.
+fn draw_file_tag(
+    session: &DrawingSession<'_>,
+    tag: u8,
+    x: f32,
+    y: f32,
+    size: f32,
+    alpha: f32,
+) -> Result<()> {
+    let (r, g, b) = match tag {
+        1 => (231, 191, 125),
+        2 => (137, 184, 226),
+        3 => (133, 199, 167),
+        _ => return Ok(()),
+    };
+    let radius = (size * 0.18).clamp(3., 6.);
+    let center = Vector2::new(x + size - radius, y + radius);
+    let opacity = (255. * alpha.clamp(0., 1.)) as u8;
+    for (size, color) in [
+        (radius + 1., ColorF::from_rgba8(45, 53, 64, opacity)),
+        (radius, ColorF::from_rgba8(r, g, b, opacity)),
+    ] {
+        session.fill_ellipse(
+            &Ellipse::circle(center, size),
+            &session.create_solid_brush(color)?,
+        );
+    }
+    Ok(())
+}
+
 fn plugin_color(theme: &Theme, color: Option<&str>) -> Option<ColorF> {
     let dark = theme.text_primary.r > 0.5;
     let [r, g, b] = pecofence_core::script_output::color_rgb(color?, dark)?;
@@ -7382,6 +7414,7 @@ impl FenceChrome {
             content.icon_size,
             4.0,
         )?;
+        draw_file_tag(session, cell.tag, icon_x, icon_y, content.icon_size, alpha)?;
         if content.label_lines == 0 {
             return Ok(false);
         }

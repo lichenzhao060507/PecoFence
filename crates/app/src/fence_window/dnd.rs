@@ -2352,6 +2352,7 @@ impl FenceViewState {
                     .map(|((i, c), key)| {
                         let item = &self.items[*i];
                         ItemCell {
+                            tag: item.tag,
                             x: c.x - l,
                             y: c.y - t,
                             w: c.w,
@@ -2418,6 +2419,7 @@ impl FenceViewState {
                     .map(|((i, c), key)| {
                         let item = &self.items[*i];
                         RowCell {
+                            tag: item.tag,
                             y: c.y - t,
                             h: c.h,
                             icon_key: key,

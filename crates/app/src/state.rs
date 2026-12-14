@@ -1533,6 +1533,9 @@ impl AppState {
             tracing::debug!(path = %locked.display(), folder_from = self.folder_from.as_str(), "config save held: a config file is locked by another program, or there is no configuration folder");
             return;
         }
+        if self.config.settings.workbench.sync_displays {
+            pecofence_core::workbench::sync_views(&mut self.config.layouts, self.layout);
+        }
         let pruned = self.config.prune_notes();
         if pruned > 0 {
             tracing::info!(pruned, "note texts without a fence dropped");
@@ -2381,6 +2384,14 @@ impl AppState {
 
     fn sorted_members(&self, fence: &Fence, held: bool) -> Vec<&Item> {
         let mut items = self.fence_members(fence, held);
+        if fence.smart.as_ref().and_then(|s| s.template.as_deref()) == Some("recentFiles")
+            && fence.view.sort == SortMode::Manual
+        {
+            if fence.view.reverse {
+                items.reverse();
+            }
+            return items.into_iter().map(|(_, it)| it).collect();
+        }
         // The fence's own icons, held while it shows a folder opened in it, are in its own order.
         let sort = if held && self.portal_root(fence.id).is_none() && fence.smart.is_none() {
             fence.view.sort

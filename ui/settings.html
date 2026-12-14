@@ -776,6 +776,7 @@
     <a href="#fences" data-page="fences" aria-label="栅栏" title="栅栏"><span class="ic">&#xE71D;</span><span class="nav-text">栅栏</span></a>
     <a href="#rules" data-page="rules" aria-label="整理规则" title="整理规则"><span class="ic">&#xE8FD;</span><span class="nav-text">整理规则</span></a>
     <a href="#tools" data-page="tools" aria-label="小工具" title="小工具"><span class="ic">&#xEA86;</span><span class="nav-text">小工具</span></a>
+    <a href="#workbench" data-page="workbench" aria-label="工作台" title="工作台"><span class="ic">&#xE8B7;</span><span class="nav-text">工作台</span></a>
     <a href="#layout" data-page="layout" aria-label="布局与备份" title="布局与备份"><span class="ic">&#xE7F4;</span><span class="nav-text">布局与备份</span></a>
     <a href="#about" data-page="about" aria-label="关于" title="关于"><span class="ic">&#xE946;</span><span class="nav-text">关于</span></a>
     <div class="nav-footer"><p id="workspaceSummary">正在连接桌面…</p></div>
@@ -1060,6 +1061,29 @@
         <p id="plToolsOn" hidden>安装后会打开“小工具”开关。</p></div>
         <div class="btns"><button id="plCancel">取消</button><button class="accent" id="plOk"></button></div>
       </div></div>
+    </section>
+    <section class="page" id="page-workbench">
+      <header class="page-header"><h2>工作台</h2></header>
+      <h3>文件与快捷方式</h3>
+      <div class="group">
+        <div class="card"><div class="l"><span class="ic">&#xE734;</span><div><div class="t">收藏夹</div><div class="s">右键文件或文件夹即可收藏。关闭后隐藏列表内容，保留收藏。</div></div></div><div class="toggle" role="switch" tabindex="0" data-bind="workbench.favorites"></div></div>
+        <div class="card"><div class="l"><span class="ic">&#xE823;</span><div><div class="t">最近使用</div><div class="s">记录从分区打开的最近 60 个文件和快捷方式。关闭后暂停记录并隐藏列表内容。</div></div></div><div class="toggle" role="switch" tabindex="0" data-bind="workbench.recent"></div></div>
+        <div class="card"><div class="l"><span class="ic">&#xE8EC;</span><div><div class="t">颜色标签</div><div class="s">右键选择待处理、进行中或已完成。关闭后保留标记。</div></div></div><div class="toggle" role="switch" tabindex="0" data-bind="workbench.tags"></div></div>
+        <div class="card"><div class="l"><span class="ic">&#xE74D;</span><div><div class="t">清空最近使用</div><div class="s">仅清除此工作台的访问记录，保留原文件和收藏。</div></div></div><button id="forgetRecent" type="button">清空记录</button></div>
+      </div>
+      <h3>智能分区与组件</h3>
+      <div class="group">
+        <div class="card"><div class="l"><span class="ic">&#xE8B7;</span><div><div class="t">磁盘空间</div><div class="s">每分钟查看本地盘剩余空间。低于 20% 和 10% 时分级提醒。</div></div></div><div class="toggle" role="switch" tabindex="0" data-bind="workbench.diskSpace"></div></div>
+        <div class="card"><div class="l"><span class="ic">&#xE8B7;</span><div><div class="t">最近文献</div><div class="s">按目录和书目信息筛选近期 PDF 和 Markdown 文件。</div></div></div><div class="toggle" role="switch" tabindex="0" data-bind="workbench.papers"></div></div>
+        <div class="card"><div class="l"><span class="ic">&#xE8B7;</span><div><div class="t">待整理</div><div class="s">检查下载目录顶层长期没有变化的文件。</div></div></div><div class="toggle" role="switch" tabindex="0" data-bind="workbench.agedDownloads"></div></div>
+        <div class="card"><div class="l"><span class="ic">&#xE8B7;</span><div><div class="t">大文件</div><div class="s">暂停后保留已有缓存。恢复时先复核路径。</div></div></div><div class="toggle" role="switch" tabindex="0" data-bind="workbench.largeFiles"></div></div>
+      </div>
+      <h3>显示与刷新</h3>
+      <div class="group">
+        <div class="card"><div class="l"><span class="ic">&#xE9D9;</span><div><div class="t">标题栏动态信息</div><div class="s">在总项数旁显示今日新增和最近修改时间，空间不足时优先保留总项数。</div></div></div><div class="toggle" role="switch" tabindex="0" data-bind="workbench.headerActivity"></div></div>
+        <div class="card"><div class="l"><span class="ic">&#xE895;</span><div><div class="t">大文件增量更新</div><div class="s">每分钟从 Everything 索引补充候选。关闭时仅复核缓存。按 F5 可全盘重扫。</div></div></div><div class="toggle" role="switch" tabindex="0" data-bind="workbench.incremental"></div></div>
+        <div class="card"><div class="l"><span class="ic">&#xE7F4;</span><div><div class="t">保存时同步分区设置</div><div class="s">同步各屏同一分区的视图、样式、锁定及搜索条件，保留各自的窗口位置和大小。</div></div></div><div class="toggle" role="switch" tabindex="0" data-bind="workbench.syncDisplays"></div></div>
+      </div>
     </section>
     <section class="page" id="page-layout">
       <header class="page-header"><h2>布局与备份</h2></header>
@@ -2011,6 +2035,15 @@
     s.dispatchEvent(new Event('change', { bubbles: true }));
   });
 
+  document.getElementById('forgetRecent').onclick = function () {
+    if (this.dataset.armed === 'yes') {
+      send({type:'clearWorkbenchRecent'});
+      this.dataset.armed = ''; this.textContent = '清空记录';
+      return;
+    }
+    this.dataset.armed = 'yes'; this.textContent = '再次点击确认';
+    setTimeout(() => { this.dataset.armed = ''; this.textContent = '清空记录'; }, 4000);
+  };
   function bindAll() {
     document.querySelectorAll('[data-bind]').forEach(el => {
       const path = el.dataset.bind;

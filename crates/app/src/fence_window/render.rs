@@ -3022,6 +3022,7 @@ impl FenceViewState {
             .leaving
             .iter()
             .map(|l| ItemCell {
+                tag: 0,
                 x: l.x,
                 y: l.y - scroll,
                 w: l.w,
@@ -3047,6 +3048,7 @@ impl FenceViewState {
             let item = &self.items[i];
             let c = grid.cell(i);
             ItemCell {
+                tag: item.tag,
                 x,
                 y,
                 w: c.w,
@@ -3477,6 +3479,7 @@ impl FenceViewState {
             .leaving
             .iter()
             .map(|l| RowCell {
+                tag: 0,
                 y: l.y - scroll + metrics.header_h,
                 h: l.h,
                 icon_key: &l.icon_key,
@@ -3501,6 +3504,7 @@ impl FenceViewState {
             let item = &self.items[i];
             let c = layout.cell(i);
             RowCell {
+                tag: item.tag,
                 y,
                 h: c.h,
                 icon_key: &key.0,

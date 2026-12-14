@@ -121,6 +121,7 @@ fn command_for(path: &Path) -> Option<Vec<Command>> {
 /// What a run tells the script, as environment variables.
 #[derive(Clone, Debug, Default)]
 pub struct RunEnv {
+    pub disk_space: bool,
     /// `PECOFENCE_ACTION`: the `action=` of the row clicked; empty for a timed run.
     pub action: String,
     /// `PECOFENCE_DATA`: a folder of this fence's own for what the script keeps.
@@ -400,6 +401,8 @@ fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Ve
     })
 }
 
+pub(crate) mod disk_space;
+
 impl Stream {
     /// Starts `path`; `on_event` gets what to show and the end, on a reader thread.
     pub fn start(
@@ -407,6 +410,9 @@ impl Stream {
         env: &RunEnv,
         on_event: impl Fn(StreamEvent) + Send + 'static,
     ) -> Result<Self, Outcome> {
+        if disk_space::matches(path) {
+            return disk_space::start(on_event, env.disk_space);
+        }
         if let Some(chinese) = unchanged_status(path) {
             return status_screens(chinese, on_event);
         }

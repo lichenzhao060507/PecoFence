@@ -1536,6 +1536,9 @@ impl FenceViewState {
     /// 「12 项」: the count a rolled fence shows before its chevron, in the interface language.
     pub(super) fn rolled_count_caption(&self) -> String {
         let count = pecofence_core::i18n::format("{0} 项", &[self.items.len().to_string()]);
+        if !self.behavior.header_activity.get() {
+            return count;
+        }
         let full = format!("{count}{}", self.activity.suffix);
         // Do not let an unusually narrow fence lose its basic count.
         let room = self.expanded_w_px as f32 / self.scale() - self.deco.controls_w();

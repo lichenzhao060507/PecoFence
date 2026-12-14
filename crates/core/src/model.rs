@@ -205,6 +205,8 @@ pub struct Zoom {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
+    #[serde(default)]
+    pub workbench: crate::workbench::Workbench,
     #[serde(default = "crate::i18n::Language::legacy_default")]
     pub language: crate::i18n::Language,
     pub backdrop: Backdrop,
@@ -576,6 +578,7 @@ fn idle_opacity_in_range<'de, D: serde::Deserializer<'de>>(d: D) -> Result<f32, 
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            workbench: Default::default(),
             language: crate::i18n::Language::System,
             backdrop: Backdrop::Acrylic,
             zoom: Zoom::default(),
@@ -4309,6 +4312,27 @@ mod tests {
             1
         );
         assert_eq!(layout_for(&both, &[at(1920, 1080, 96)]).unwrap().index, 0);
+    }
+
+    #[test]
+    fn workspace_sync_preserves_placements() {
+        let mut src = Fence::new("A", FenceKind::Virtual, geo());
+        let mut dest = src.clone();
+        dest.geometry.x = 101.;
+        dest.rolled_up = true;
+        src.view.sort = SortMode::Date;
+        src.locked = true;
+        let mut pair = [
+            saved(&[("BOE1#L", D1)]),
+            saved(&[("BOE1#L", D1), ("GSM7787#A", D2)]),
+        ];
+        pair[0].fences = vec![dest, Fence::new("B", FenceKind::Virtual, geo())];
+        pair[1].fences = vec![src];
+        crate::workbench::sync_views(&mut pair, 1);
+        let f = &pair[0].fences[0];
+        assert_eq!(pair[0].fences.len(), 2);
+        assert_eq!(f.geometry.x, 101.);
+        assert!(f.locked && f.rolled_up && f.view.sort == SortMode::Date);
     }
 
     #[test]

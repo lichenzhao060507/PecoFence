@@ -1106,6 +1106,7 @@ impl App {
             return;
         };
         match v.get("type").and_then(|t| t.as_str()) {
+            Some("clearWorkbenchRecent") => self.clear_recent(),
             Some("ready") => {
                 // The first `ready` of a window: how long WebView2 took to show the page.
                 let ms = self
@@ -1774,6 +1775,10 @@ impl App {
             .set(new.roll_up.title_on_hover);
         self.ctx.behavior.title_align.set(new.title_align);
         self.ctx.behavior.tab_bar.set(new.tab_bar);
+        self.ctx
+            .behavior
+            .header_activity
+            .set(new.workbench.header_activity);
         self.ctx.behavior.label_color.set(new.label_color);
         self.ctx.behavior.zoom_enabled.set(new.zoom.enabled);
         // Switched off: a fence that is zoomed now goes back.
@@ -1895,7 +1900,29 @@ impl App {
         }
         // 「调整大小时按整行整列对齐」 switched on keeps every rectangle: the rows fill any
         // height with whole icons (redrawn above), and rounding would undo fences lined up.
+        let workbench_changed = new.workbench != old.workbench;
         self.state.config.settings = new;
+        if workbench_changed {
+            let prefs = self.state.config.settings.workbench.clone();
+            self.ensure_smart_watchers();
+            let changed: Vec<_> = self
+                .state
+                .fences()
+                .iter()
+                .filter_map(|f| {
+                    let t = f.smart.as_ref()?.template.as_deref();
+                    (old.workbench.enabled(t) != prefs.enabled(t)).then_some(f.id)
+                })
+                .collect();
+            for id in changed {
+                self.run_smart(id, "switch");
+            }
+            if old.workbench.disk_space != prefs.disk_space {
+                self.restart_disk_widget();
+            }
+            self.refresh_all();
+            self.refresh_visuals(true);
+        }
         self.refresh_language();
         self.state.mark_dirty();
         self.schedule_save();

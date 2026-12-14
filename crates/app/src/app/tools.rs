@@ -744,6 +744,22 @@ impl App {
     }
 
     /// What a run of fence `id`'s script is told (environment variables).
+    pub(super) fn restart_disk_widget(&mut self) {
+        let ids: Vec<_> = self
+            .state
+            .fences()
+            .iter()
+            .filter_map(|f| {
+                let path = &self.state.config.scripts.get(&f.id)?.path;
+                crate::scripts::disk_space::matches(&self.script_file(path)).then_some(f.id)
+            })
+            .collect();
+        for id in ids {
+            self.script_runs.streams.remove(&id);
+            self.start_script(id);
+        }
+    }
+
     fn script_env(&self, id: FenceId, action: String) -> crate::scripts::RunEnv {
         // A plugin's fence runs no script (`start_script_with`): its data is under plugins-data.
         let data_dir = (self.state.config_path_on_disk().parent())
@@ -753,6 +769,7 @@ impl App {
             tracing::warn!(%id, error = %e, "script data folder not made");
         }
         crate::scripts::RunEnv {
+            disk_space: self.state.config.settings.workbench.disk_space,
             action,
             data_dir,
             theme: if self.theme_mode == ThemeMode::Dark {

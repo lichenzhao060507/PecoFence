@@ -276,9 +276,50 @@ impl App {
             tracing::debug!(%id, why, "smart fence: its results are being worked out; it runs again after them");
             return;
         }
+        let preferences = &self.state.config.settings.workbench;
+        if !preferences.enabled(spec.template.as_deref()) {
+            self.smart.runs.entry(id).or_default().pending = None;
+            self.smart_done(id, SmartSource::Folder, vec![], 0);
+            self.apply_portal_deco(self.state.host_of(id));
+            return;
+        }
+        if let Some(paths) = spec
+            .template
+            .as_deref()
+            .and_then(|t| self.workbench.paths(t, preferences))
+        {
+            self.smart.runs.entry(id).or_default().routine = routine;
+            self.smart_work_later(id, SmartSource::Folder, move || {
+                let scanned = paths.len();
+                let entries: Vec<_> = paths
+                    .into_iter()
+                    .filter_map(|p| {
+                        shell::stat_search_entry(Path::new(&p), EntryOrigin::UserDesktop, true)
+                    })
+                    .collect();
+                let kept = entries.len();
+                Found {
+                    entries,
+                    total: kept as u32,
+                    scanned,
+                    kept,
+                    missing: false,
+                }
+            });
+            return;
+        }
+        // First display and manual refresh use the local inventory. On a timer
+        // only ask the incremental index for candidates; never walk the drives.
+        let indexed_disk = id != PREVIEW
+            && spec.template.as_deref() == Some("allDrives")
+            && spec.everything.is_none()
+            && preferences.incremental
+            && matches!(why, "minute" | "everything started")
+            && everything::find().is_some_and(|i| i.db_loaded());
         // A running Everything instance can still be using a stale NTFS database.
         // For these templates only, trust the filesystem and keep I/O off the UI thread.
-        if spec.everything.is_none()
+        if !indexed_disk
+            && spec.everything.is_none()
             && matches!(
                 spec.template.as_deref(),
                 Some("papers" | "agedDownloads" | "allDrives")
@@ -296,7 +337,7 @@ impl App {
                 && let Some(last) = run.last_inventory
             {
                 let min_gap = if disk {
-                    10 * 60
+                    60
                 } else if papers && run.inventory_dirty {
                     45
                 } else if papers {
@@ -402,6 +443,10 @@ impl App {
         }
         if id == PREVIEW {
             self.smart.preview_sent = self.smart.preview.as_ref().map_or(0, |p| p.1);
+        }
+        if indexed_disk {
+            self.read_folder_later(id, spec, why);
+            return;
         }
         if !spec.works_without_everything() {
             smart_line!(routine, %id, why, "smart fence: needs Everything, which is not running");
@@ -656,7 +701,32 @@ impl App {
             spec.limit as usize
         };
         let app_checks = spec.app_checks();
+        let cache = (id != PREVIEW
+            && spec.template.as_deref() == Some("allDrives")
+            && spec.everything.is_none())
+        .then(|| {
+            self.state
+                .config_path()
+                .with_file_name(format!("disk-view-{id}.json"))
+        });
         self.smart_work_later(id, SmartSource::Everything, move || {
+            if let Some(path) = cache {
+                let scanned = hits.len();
+                let mut entries = inventory_cache::merge(
+                    &path,
+                    &spec,
+                    hits.iter().map(|h| PathBuf::from(&h.path)),
+                );
+                let kept = entries.len();
+                entries.truncate(limit);
+                return Found {
+                    entries,
+                    total: kept as u32,
+                    scanned,
+                    kept,
+                    missing: false,
+                };
+            }
             let now = pecofence_core::now_unix();
             let targets = spec.needs_shortcut_targets();
             let got = hits.len();
@@ -897,6 +967,13 @@ impl App {
             .fences()
             .iter()
             .filter_map(|f| f.smart.as_ref().map(|spec| (f.id, spec)))
+            .filter(|(_, spec)| {
+                self.state
+                    .config
+                    .settings
+                    .workbench
+                    .enabled(spec.template.as_deref())
+            })
             .flat_map(|(id, spec)| {
                 spec.folders
                     .iter()
@@ -1410,6 +1487,21 @@ impl App {
             source => source,
         };
         let empty = Some(match source {
+            _ if !self
+                .state
+                .config
+                .settings
+                .workbench
+                .enabled(spec.template.as_deref()) =>
+            {
+                "已暂停，可在「设置 → 工作台」中恢复。"
+            }
+            SmartSource::Folder if spec.template.as_deref() == Some("favorites") => {
+                "右键文件或文件夹，选择「加入收藏夹」。"
+            }
+            SmartSource::Folder if spec.template.as_deref() == Some("recentFiles") => {
+                "从桌面分区打开文件后，它会出现在这里。"
+            }
             SmartSource::Waiting => pecofence_core::i18n::text("正在搜索…"),
             // A folder search waits for Everything only for its Everything syntax.
             SmartSource::NeedsEverything if !spec.folders.is_empty() => {
