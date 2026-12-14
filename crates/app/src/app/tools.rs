@@ -210,6 +210,7 @@ impl App {
 
     /// 脚本栅栏 for `fence get` / `fence list`: the script and its last run.
     pub(super) fn script_dto(&self, id: FenceId) -> Option<pecofence_ipc::ScriptDto> {
+        let id = self.state.mirror_owner(id).unwrap_or(id);
         let spec = self.state.config.scripts.get(&id)?;
         // A light plugin: the texts of its rows, or why it stopped.
         if let Some(view) = self.web_stopped_view(id).or_else(|| self.light_view(id)) {
@@ -367,10 +368,20 @@ impl App {
 
     /// Note text / clock for the fence `host`'s window shows.
     pub(super) fn push_tool_view(&self, host: FenceId) {
+        self.push_single_tool_view(host);
+        for (&mirror, &owner) in &self.state.config.settings.workbench.mirror_sources {
+            if owner == host && self.state.mirror_owner(mirror) == Some(host) {
+                self.push_single_tool_view(mirror);
+            }
+        }
+    }
+
+    fn push_single_tool_view(&self, host: FenceId) {
         let Some(w) = self.fences.get(&host) else {
             return;
         };
         let shown = w.active_fence();
+        let shown = self.state.mirror_owner(shown).unwrap_or(shown);
         let tool = self.state.fence(shown).and_then(|f| f.tool);
         w.set_note(self.state.note_text(shown).map(str::to_string));
         let seconds = self.state.config.settings.tools.clock_seconds;
@@ -529,6 +540,15 @@ impl App {
             .iter()
             .filter(|f| f.tool == Some(FenceTool::Script))
             .map(|f| f.id)
+            .filter(|id| {
+                !self
+                    .state
+                    .config
+                    .settings
+                    .workbench
+                    .mirror_sources
+                    .contains_key(id)
+            })
             .filter(|id| !self.script_runs.running.contains_key(id))
             .filter(|id| !self.script_runs.streams.contains_key(id))
             .filter(|id| !self.light_runs(*id))
@@ -579,6 +599,16 @@ impl App {
     /// Runs fence `id`'s script, telling it `action` (a clicked row's `action=`). A run still
     /// going keeps the click for when it ends; a streaming script gets the action on its input.
     pub(super) fn start_script_with(&mut self, id: FenceId, action: Option<String>) {
+        if self
+            .state
+            .config
+            .settings
+            .workbench
+            .mirror_sources
+            .contains_key(&id)
+        {
+            return;
+        }
         let Some(spec) = self.state.config.scripts.get(&id).cloned() else {
             return;
         };
@@ -1115,6 +1145,9 @@ impl App {
         use pecofence_core::script_output::{
             RowAction, ScriptLine, TargetKind, click_allowed, parse,
         };
+        // Both windows interpret exactly the owner's last published rows and send
+        // one action to its running stream, including timer and completion commands.
+        let fence = self.state.mirror_owner(fence).unwrap_or(fence);
         let Some((Outcome::Done(text), at)) = self.script_runs.last.get(&fence).cloned() else {
             return;
         };

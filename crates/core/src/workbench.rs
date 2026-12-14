@@ -24,6 +24,11 @@ pub struct Workbench {
     pub header_activity: bool,
     pub incremental: bool,
     pub sync_displays: bool,
+    /// Reuse each saved screen arrangement instead of carrying the last desktop over.
+    pub independent_layouts: bool,
+    pub mirror_widgets: bool,
+    /// Display-only fence ID to script owner ID. No script path is copied to a mirror.
+    pub mirror_sources: std::collections::BTreeMap<crate::FenceId, crate::FenceId>,
 }
 impl Default for Workbench {
     fn default() -> Self {
@@ -46,6 +51,9 @@ impl Default for Workbench {
             header_activity: true,
             incremental: true,
             sync_displays: false,
+            independent_layouts: false,
+            mirror_widgets: false,
+            mirror_sources: Default::default(),
         }
     }
 }

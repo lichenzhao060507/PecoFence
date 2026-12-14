@@ -1073,12 +1073,38 @@ impl AppState {
         }
         self.stayed.clear();
         self.gives_way.clear();
-        let mut unplaced = if source == target {
+        let independent = self.config.settings.workbench.independent_layouts
+            && found.is_some()
+            && self.config.layouts[target].shown != 0;
+        let mut unplaced = if source != target && independent {
+            // Keep the target's membership, tab links, positions and roll state. Shared
+            // script specs and item data are still held once at Config scope.
+            Vec::new()
+        } else if source == target {
             // Import / snapshot restore run this twice before the App settles them: keep the
             // fences the first pass found no spot for.
             std::mem::take(&mut self.unplaced)
         } else {
-            let carried = self.config.carry_fences(source, target, &self.work_areas);
+            // The legacy carry operation copies every fence. Preserve only those
+            // mirror windows explicitly assigned to this display profile. An unknown
+            // monitor (e.g. a projector) must never inherit the secondary dashboard.
+            let links = &self.config.settings.workbench.mirror_sources;
+            let saved_mirrors: Vec<_> = self.config.layouts[target]
+                .fences
+                .iter()
+                .filter(|f| links.contains_key(&f.id))
+                .cloned()
+                .collect();
+            let mut carried = self.config.carry_fences(source, target, &self.work_areas);
+            let links = &self.config.settings.workbench.mirror_sources;
+            if !links.is_empty() {
+                self.config.layouts[target]
+                    .fences
+                    .retain(|f| !links.contains_key(&f.id));
+                self.config.layouts[target].fences.extend(saved_mirrors);
+                carried.unplaced.retain(|id| !links.contains_key(id));
+                carried.stayed.retain(|id| !links.contains_key(id));
+            }
             let mut unplaced = carried.unplaced;
             // A screen that is as it was has been arranged anew since these monitors were shown
             // last: the spots they saved for the other fences were found around its fences as
@@ -1431,6 +1457,32 @@ impl AppState {
         }
     }
 
+    pub fn mirror_owner(&self, id: FenceId) -> Option<FenceId> {
+        let opts = &self.config.settings.workbench;
+        let source = *opts.mirror_sources.get(&id)?;
+        if !opts.mirror_widgets
+            || self.work_areas.len() < 2
+            || opts.mirror_sources.contains_key(&source)
+            || self.config.scripts.contains_key(&id)
+        {
+            return None;
+        }
+        let mirror = self.fence(id)?;
+        let owner = self.fence(source)?;
+        if !matches!(mirror.tool, Some(pecofence_core::FenceTool::Script))
+            || mirror.tool != owner.tool
+            || mirror.geometry.monitor == owner.geometry.monitor
+            || !self
+                .work_areas
+                .iter()
+                .any(|area| area.device_path == mirror.geometry.monitor)
+            || !self.config.scripts.contains_key(&source)
+        {
+            return None;
+        }
+        Some(source)
+    }
+
     pub fn fence(&self, id: FenceId) -> Option<&Fence> {
         self.fences().iter().find(|f| f.id == id)
     }
@@ -1483,8 +1535,15 @@ impl AppState {
                         || (f.kind == FenceKind::Inbox && settings.hide_inbox_when_icons_shown));
                 // A tool that is switched off shows nothing (tool fences never join tabs).
                 let tool_off = f.tool.is_some_and(|t| !t.enabled(&settings.tools));
+                let visible = if settings.workbench.mirror_sources.contains_key(&f.id) {
+                    self.mirror_owner(f.id)
+                        .and_then(|id| self.fence(id))
+                        .is_some_and(|owner| settings.workbench.shows(&owner.title))
+                } else {
+                    settings.workbench.shows(&f.title)
+                };
                 tool_off
-                    || !settings.workbench.shows(&f.title)
+                    || !visible
                     || ((empty || beside_windows_icons)
                         && f.tab_host.is_none()
                         && self.tabs_of(f.id).len() <= 1)
@@ -4881,6 +4940,53 @@ mod tests {
     }
 
     /// Issue #24: unplugging the big monitor, working on the laptop, plugging it back in.
+    #[test]
+    fn workspace_mirrors_hotplug_and_independent_layouts() {
+        let main = monitor("laptop", 0, 2560, 1528, 144);
+        let aux = monitor("aux", -1600, 1600, 852, 96);
+        let mut s = state_on(vec![main.clone()]);
+        s.config.settings.workbench.independent_layouts = true;
+        s.config.settings.workbench.mirror_widgets = true;
+        let source = s.new_fence("Clock", rect(20, 20, 400, 260)).unwrap();
+        s.fence_mut(source).unwrap().tool = Some(pecofence_core::FenceTool::Script);
+        s.config
+            .scripts
+            .insert(source, pecofence_core::ScriptSpec::new("clock.cmd"));
+        let original = s.fence(source).unwrap().geometry.clone();
+        s.work_areas = vec![main.clone(), aux.clone()];
+        s.ensure_layout();
+        let dual = s.layout;
+        let mirror = s.new_fence("Mirror", rect(-1500, 50, 480, 240)).unwrap();
+        s.fence_mut(mirror).unwrap().tool = Some(pecofence_core::FenceTool::Script);
+        s.fence_mut(mirror).unwrap().geometry.monitor = "aux".into();
+        s.fence_mut(source).unwrap().geometry.x = 305.;
+        s.config
+            .settings
+            .workbench
+            .mirror_sources
+            .insert(mirror, source);
+        assert_eq!(s.mirror_owner(mirror), Some(source));
+        assert_eq!(s.config.scripts.len(), 1);
+        s.config.settings.workbench.mirror_widgets = false;
+        assert!(s.hidden_fences().contains(&mirror));
+        s.config.settings.workbench.mirror_widgets = true;
+        assert!(!s.hidden_fences().contains(&mirror));
+        for _ in 0..3 {
+            s.work_areas = vec![main.clone()];
+            s.ensure_layout();
+            assert!(s.fence(mirror).is_none());
+            assert_eq!(s.fence(source).unwrap().geometry, original);
+            s.work_areas = vec![main.clone(), aux.clone()];
+            s.ensure_layout();
+            assert_eq!(s.layout, dual);
+            assert_eq!(s.mirror_owner(mirror), Some(source));
+            assert_eq!(s.fence(source).unwrap().geometry.x, 305.);
+        }
+        s.work_areas = vec![main, monitor("other", 2560, 1920, 1080, 96)];
+        s.ensure_layout();
+        assert!(s.fence(mirror).is_none());
+    }
+
     #[test]
     fn every_monitor_set_shows_the_same_fences_at_its_own_spots() {
         let big = monitor("GSM7787#5&2C948443&0&UID24832", 0, 3840, 2088, 144);

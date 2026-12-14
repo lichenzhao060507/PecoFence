@@ -1482,6 +1482,8 @@ impl App {
                 false,
             )
             .icon(glyph::TODO);
+        } else if self.state.mirror_owner(fence).is_some() {
+            menu.item(0, "镜像组件 · 在主屏管理脚本", false, true);
         } else if f.tool == Some(pecofence_core::FenceTool::Script) {
             let spec = self.state.config.scripts.get(&fence);
             let has_path = spec.is_some_and(|s| !s.path.is_empty());

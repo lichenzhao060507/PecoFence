@@ -1917,6 +1917,10 @@ impl App {
             let prefs = self.state.config.settings.workbench.clone();
             if prefs.scene != old.workbench.scene {
                 self.change_scene(&prefs.scene);
+            } else if prefs.mirror_widgets != old.workbench.mirror_widgets
+                || prefs.mirror_sources != old.workbench.mirror_sources
+            {
+                self.resync_windows();
             }
             self.ensure_smart_watchers();
             let changed: Vec<_> = self
