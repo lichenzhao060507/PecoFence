@@ -75,6 +75,7 @@ struct TitleFonts {
 
 /// A note or script fence's text at one 文字大小: the lines, and the glyphs (check mark, open
 /// arrow) that grow with them.
+#[derive(Clone)]
 struct ToolText {
     body: TextFormat,
     /// The same, bold (a cell of a row of cells).
@@ -84,6 +85,12 @@ struct ToolText {
     icon: TextFormat,
     /// The size over the normal 14 DIPs: check boxes, gaps and the arrow scale by it.
     k: f32,
+}
+
+/// Script rows use the selected fence face. Keep note formats and icon glyphs independent.
+struct ScriptFonts {
+    rows: [ToolText; 4],
+    footer: TextFormat,
 }
 
 /// The clock's formats at `time` / `date` DIPs.
@@ -115,6 +122,7 @@ pub struct FenceChrome {
     tag_format: TextFormat,
     /// Note and script fence lines (便签与待办, 脚本栅栏) at each 文字大小: leading, wrapped.
     tool_text: [ToolText; 4],
+    script_fonts: RefCell<ScriptFonts>,
     /// A script fence's footer: Caption 12, leading, top-aligned.
     note_footer_format: TextFormat,
     /// 时钟与日期: the time (Display 40 / Light) and the date line (Body 14) at the size of a new
@@ -2495,6 +2503,10 @@ impl FenceChrome {
             badge_format,
             folder_badge_format,
             tag_format,
+            script_fonts: RefCell::new(ScriptFonts {
+                rows: tool_text.clone(),
+                footer: note_footer_format.clone(),
+            }),
             tool_text,
             note_footer_format,
             clock_time_format,
@@ -2563,8 +2575,46 @@ impl FenceChrome {
                 return Ok(false);
             }
         }
-        *self.title_fonts.borrow_mut() = Self::build_title_fonts(face, weight)?;
+        let titles = Self::build_title_fonts(face, weight)?;
+        let scripts = match face {
+            Some(family) => self.build_script_fonts(family)?,
+            None => ScriptFonts {
+                rows: self.tool_text.clone(),
+                footer: self.note_footer_format.clone(),
+            },
+        };
+        *self.title_fonts.borrow_mut() = titles;
+        *self.script_fonts.borrow_mut() = scripts;
+        self.row_fonts.borrow_mut().clear();
         Ok(true)
+    }
+
+    fn build_script_fonts(&self, family: &str) -> Result<ScriptFonts> {
+        let row = |i: usize| -> Result<ToolText> {
+            let base = &self.tool_text[i];
+            let size = TOOL_TEXT_SIZES[i];
+            Ok(ToolText {
+                body: Self::build_tool_format(family, size, FontWeight::NORMAL, true)?,
+                bold: Self::build_tool_format(family, size, FontWeight(700), true)?,
+                glyph: base.glyph.clone(),
+                icon: base.icon.clone(),
+                k: base.k,
+            })
+        };
+        Ok(ScriptFonts {
+            rows: [row(0)?, row(1)?, row(2)?, row(3)?],
+            footer: Self::build_tool_format(family, 12.0, FontWeight::NORMAL, true)?,
+        })
+    }
+
+    fn script_text(&self, size: u8) -> Ref<'_, ToolText> {
+        Ref::map(self.script_fonts.borrow(), |fonts| {
+            &fonts.rows[usize::from(size.min(3))]
+        })
+    }
+
+    fn script_footer_format(&self) -> Ref<'_, TextFormat> {
+        Ref::map(self.script_fonts.borrow(), |fonts| &fonts.footer)
     }
 
     /// Leading, top-aligned text of a tool fence, wrapped or on one line.
@@ -5775,7 +5825,12 @@ impl FenceChrome {
             (false, true) => FontWeight(300),
             (false, false) => FontWeight::NORMAL,
         };
-        let face = if display { font_display() } else { font_text() };
+        let titles = self.title_fonts.borrow();
+        let face = if display {
+            font_display()
+        } else {
+            titles.face.as_deref().unwrap_or_else(|| font_text())
+        };
         let format = Self::build_tool_format(face, key.0 as f32, weight, !display)?;
         fonts.insert(0, (key, format.clone()));
         fonts.truncate(32);
@@ -5788,14 +5843,12 @@ impl FenceChrome {
     /// names the choice for the log.
     pub fn script_footer(&self, full: &str, short: &str, width: f32) -> (String, &'static str) {
         let w = (width - 2.0 * NOTE_PAD_X).max(1.0);
-        if full.is_empty() || crate::text::measure_width(full, &self.note_footer_format) <= w {
+        let footer = self.script_footer_format();
+        if full.is_empty() || crate::text::measure_width(full, &footer) <= w {
             return (full.to_string(), "full");
         }
         let text = if short.is_empty() { full } else { short };
-        (
-            crate::text::fit_width(text, &self.note_footer_format, w),
-            "short",
-        )
+        (crate::text::fit_width(text, &footer, w), "short")
     }
 
     /// 脚本栅栏: the rows a script printed, from the top left, each wrapped to the width, at
@@ -5870,14 +5923,14 @@ impl FenceChrome {
         let (hover, pressed) = pointer;
         let (hint, footer) = texts;
         session.clear(ColorF::TRANSPARENT);
-        let tt = self.tool_text(text_size);
+        let tt = &*self.script_text(text_size);
         let primary = session.create_solid_brush(theme.text_primary)?;
         let secondary = session.create_solid_brush(theme.text_secondary)?;
         let halo = tool_halo(session, theme, scale)?;
         let w = (width - 2.0 * NOTE_PAD_X).max(1.0);
         let has_footer = !footer.is_empty();
         let height = if has_footer {
-            let layout = TextLayout::new(footer, &self.note_footer_format, w, f32::MAX)?;
+            let layout = TextLayout::new(footer, &self.script_footer_format(), w, f32::MAX)?;
             let h = layout.metrics().height;
             let top = (height - h - 8.0).max(0.0);
             let at = Vector2::new(NOTE_PAD_X, top);
@@ -7505,6 +7558,30 @@ fn balanced_wrap_span(text: &str, format: &TextFormat, width: f32) -> (f32, f32)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn script_rows_and_footer_follow_the_fence_face_and_reset() {
+        let chrome = FenceChrome::new().unwrap();
+        let widths = |f: &TextFormat| {
+            crate::text::measure_width("iiiiiiii", f) - crate::text::measure_width("WWWWWWWW", f)
+        };
+        let original = widths(&chrome.script_text(2).body);
+        assert!(original.abs() > 1.0);
+        chrome.plugin_format(18.0, true, false).unwrap();
+        chrome.set_title_font(Some("Consolas"), None).unwrap();
+        for size in 0..4 {
+            let script = chrome.script_text(size);
+            assert!(widths(&script.body).abs() < 0.1);
+            assert!(widths(&script.bold).abs() < 0.1);
+            assert_eq!(script.k, chrome.tool_text(size).k);
+        }
+        assert!(widths(&chrome.script_footer_format()).abs() < 0.1);
+        assert!(widths(&chrome.plugin_format(18.0, true, false).unwrap()).abs() < 0.1);
+        assert_eq!(original, widths(&chrome.tool_text(2).body));
+        chrome.set_title_font(None, None).unwrap();
+        assert_eq!(original, widths(&chrome.script_text(2).body));
+        assert!(widths(&chrome.script_footer_format()).abs() > 1.0);
+    }
 
     #[test]
     fn the_text_of_an_empty_fence_breaks_into_lines_of_about_one_length() {
