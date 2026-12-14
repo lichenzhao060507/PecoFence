@@ -109,6 +109,7 @@ pub(super) const GAP_GHOST_ALPHA: f32 = 0.35;
 /// What the content surface shows since the last draw of the icons view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ContentShown {
+    rows: bool,
     /// `Panel::generation`: another one means that the surface was made anew since.
     generation: u32,
     size_px: (i32, i32),
@@ -247,39 +248,37 @@ pub(super) fn band_range(
     start..end.max(start)
 }
 
-/// The order in which the items get their names while the fence rests: the rows in `view`,
-/// then outward from them, below and above in turn, `near` items each way; then the last
-/// `far` items of the list from its end (where End jumps) and its first `far` (Home); then
-/// outward again over everything left. Every index below `count` once.
-pub(super) fn fit_ahead_order(
+/// Use the same visible bands for list and icon views. Include the destination
+/// while scrolling and leave space for items displaced by a drag.
+pub(super) fn load_bands(
+    layout: &ItemLayout,
     count: usize,
-    view: std::ops::Range<usize>,
-    near: usize,
-    far: usize,
-) -> Vec<usize> {
-    let (start, end) = (view.start.min(count), view.end.min(count));
-    let mut order = Vec::with_capacity(count);
-    let mut taken = vec![false; count];
-    let mut take = |i: usize| {
-        if i < count && !taken[i] {
-            taken[i] = true;
-            order.push(i);
-        }
+    offsets: [f32; 2],
+    height: f32,
+    pad: f32,
+    reach: usize,
+) -> [std::ops::Range<usize>; 2] {
+    let band = |at| {
+        let r = band_range(layout, count, at - pad, at + height + pad);
+        r.start.saturating_sub(reach)..r.end.saturating_add(reach).min(count)
     };
-    let outward = |from: usize, to: usize, take: &mut dyn FnMut(usize)| {
-        for d in from..to {
-            take(end + d);
-            if start > d {
-                take(start - 1 - d);
-            }
-        }
+    let here = band(offsets[0]);
+    let there = if offsets[0] == offsets[1] {
+        0..0
+    } else {
+        band(offsets[1])
     };
-    (start..end).for_each(&mut take);
-    outward(0, near, &mut take);
-    (0..far.min(count)).for_each(|d| take(count - 1 - d));
-    (0..far.min(count)).for_each(&mut take);
-    outward(near, count, &mut take);
-    order
+    [here, there]
+}
+
+fn release_outside(
+    items: &mut [ItemView],
+    old: &[std::ops::Range<usize>; 2],
+    keep: &[std::ops::Range<usize>; 2],
+) {
+    for i in band_indices(old, items.len()).filter(|i| !keep.iter().any(|r| r.contains(i))) {
+        items[i].release_visuals();
+    }
 }
 
 /// Every index of the two `bands` below `count` once, the first band's before the second's:
@@ -320,6 +319,26 @@ pub(super) struct ContentDrawn {
     /// pointer, it fades), and its strip is then a part like a changed cell's.
     bar: Option<ScrollbarDraw>,
     cells: Vec<([f32; 4], u64)>,
+}
+
+fn row_signature(r: &RowCell<'_>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (
+        r.tag,
+        r.icon_key,
+        r.icon.map(std::ptr::from_ref),
+        r.name,
+        r.date,
+        r.type_name,
+        r.size,
+    )
+        .hash(&mut h);
+    (r.pressed, r.focused, r.dimmed, r.failed).hash(&mut h);
+    [r.hover, r.selection, r.drop_target, r.alpha, r.icon_alpha]
+        .map(f32::to_bits)
+        .hash(&mut h);
+    h.finish()
 }
 
 /// The union of `rects` (left, top, right, bottom) as rectangles that do not overlap: a strip
@@ -1513,21 +1532,30 @@ impl FenceViewState {
         self.update_shadow_now();
     }
 
-    /// `label_w` is the width the label must fit: the cell width less the room beside the name
-    /// for icons, the name column's text width for rows. `wide_w` is the wider box an icon's
-    /// name may take when that shows more of it (`text::fit_lines_wider`), `label_w` again
-    /// where there is none. Changing either drops every fitted label. Icons are asked for the
-    /// items `near` the viewport only, which all lie in one of the two index `bands`
-    /// (`band_range` around the scroll offset and around where a glide ends); the others get
-    /// theirs when they scroll in (a crowded fence would otherwise extract every thumbnail at
-    /// startup). Names are fitted later still, for the items a draw shows (`fit_drawn`).
-    pub(super) fn ensure_icons_and_labels(
+    /// Keep a small overscan for smart lists. Other views keep their original prefetch margin.
+    fn ensure_icons_and_labels(
         &mut self,
+        layout: &ItemLayout,
+        width: f32,
+        view_h: f32,
         label_w: f32,
         wide_w: f32,
-        bands: [std::ops::Range<usize>; 2],
-        near: impl Fn(usize) -> bool,
     ) {
+        let count = self.items.len();
+        let reach = self.gap.as_ref().map_or(0, |g| g.n + g.own.len());
+        let offsets = [self.scroll_y, self.scroll_target()];
+        let pad = if self.resident.is_some() {
+            view_h.min(32.0)
+        } else {
+            view_h
+        };
+        let bands = load_bands(layout, count, offsets, view_h, pad, reach);
+        if let Some(old) = &mut self.resident
+            && *old != bands
+        {
+            release_outside(&mut self.items, old, &bands);
+            *old = bands.clone();
+        }
         // A zoom tween fetches at the size it ends at (`fence_window/zoom.rs`).
         let icon_px = (self.icon_fetch_dip() * self.scale()).round() as u32;
         if (self.label_w - label_w).abs() > 0.5 || (self.label_wide_w - wide_w).abs() > 0.5 {
@@ -1537,7 +1565,6 @@ impl FenceViewState {
                 item.label = None;
             }
             self.unfold_cache = None;
-            self.fit_ahead_done = false;
         }
         // Explorer's list and details rows show folders without the preview of their contents.
         let rows = self.layout != ViewLayout::Icons;
@@ -1547,7 +1574,13 @@ impl FenceViewState {
         let (mut together, mut longest) = (0usize, Duration::ZERO);
         let mut icons = self.icons.borrow_mut();
         for i in band_indices(&bands, self.items.len()) {
-            if !near(i) {
+            let c = layout.cell(i);
+            if c.x >= width
+                || (reach == 0
+                    && !offsets
+                        .iter()
+                        .any(|&at| c.y + c.h > at - pad && c.y < at + view_h + pad))
+            {
                 continue;
             }
             let item = &mut self.items[i];
@@ -1657,109 +1690,6 @@ impl FenceViewState {
                 "names fitted for the items drawn"
             );
         }
-    }
-
-    /// After a content draw: while names are missing, the fitting ahead is due once nothing
-    /// has been drawn for `FIT_AHEAD_REST_MS` (every draw sets the timer anew, so a glide or
-    /// a fade keeps putting it off).
-    pub(super) fn arm_fit_ahead(&mut self) {
-        if self.fit_ahead_done || self.items.is_empty() {
-            return;
-        }
-        self.fit_ahead_input = pecofence_platform::sysparams::last_input_tick();
-        self.fit_ahead_waits = 0;
-        window::set_timer(self.hwnd, TIMER_FIT_AHEAD, FIT_AHEAD_REST_MS);
-    }
-
-    /// `TIMER_FIT_AHEAD`: one piece of names fitted ahead, if the fence rests. A fence that
-    /// is rolled up, hidden or retired does nothing and waits for its next draw; one that
-    /// moves, or whose user just pressed a key or moved the mouse, looks again after the
-    /// rest time; one with names left goes on after a short pause; one with every name
-    /// fitted stops, and no timer is left.
-    pub(super) fn fit_ahead_tick(&mut self) {
-        window::kill_timer(self.hwnd, TIMER_FIT_AHEAD);
-        if self.fit_ahead_done
-            || self.retired
-            || self.rolled_up
-            || self.label_w <= 0.0
-            || !desktop::is_visible(self.hwnd)
-        {
-            return;
-        }
-        let input = pecofence_platform::sysparams::last_input_tick();
-        let moving = self.scroll_anim.is_some()
-            || !self.item_motion.is_empty()
-            || !self.leaving.is_empty()
-            || !self.outgoing.is_empty()
-            || self.roll_anim.is_some()
-            || self.content_busy
-            || self.ole_drag
-            || self.marquee.is_some()
-            || self.peeking
-            // Another fence's animation, a Peek rising: any frame asked for in the app.
-            || self.frames.armed()
-            || window::key_down(msg::VK_LBUTTON);
-        if moving || input != self.fit_ahead_input {
-            self.fit_ahead_input = input;
-            self.fit_ahead_waits += 1;
-            if self.fit_ahead_waits > FIT_AHEAD_WAITS {
-                tracing::debug!(
-                    fence = %self.fence_id,
-                    moving,
-                    "names fitted ahead: put off until the next content draw"
-                );
-                return;
-            }
-            window::set_timer(self.hwnd, TIMER_FIT_AHEAD, FIT_AHEAD_REST_MS);
-            return;
-        }
-        self.fit_ahead_waits = 0;
-        let started = Instant::now();
-        let (fitted, left) = self.fit_ahead(started);
-        tracing::debug!(
-            fence = %self.fence_id,
-            items = self.items.len(),
-            fitted,
-            left,
-            ms = (started.elapsed().as_secs_f64() * 100_000.0).round() / 100.0,
-            "names fitted ahead while the fence rests"
-        );
-        if left {
-            window::set_timer(self.hwnd, TIMER_FIT_AHEAD, FIT_AHEAD_PAUSE_MS);
-        } else {
-            self.fit_ahead_done = true;
-        }
-    }
-
-    /// Fits names in the order of `fit_ahead_order` until `FIT_AHEAD_PIECE` has passed since
-    /// `started`: how many were fitted, and whether any are left.
-    fn fit_ahead(&mut self, started: Instant) -> (usize, bool) {
-        let (cw, _) = self.content_size_px();
-        let layout = self.layout(cw as f32 / self.scale());
-        let view_h = self.scroll_view_h(&layout);
-        let count = self.items.len();
-        let view = band_range(
-            &layout,
-            count,
-            self.scroll_y - 1.0,
-            self.scroll_y + view_h + 1.0,
-        );
-        let screen = view.len().max(1);
-        let (label_w, wide_w) = (self.label_w, self.label_wide_w);
-        let details = self.layout == ViewLayout::Details;
-        let mut fitted = 0usize;
-        for i in fit_ahead_order(count, view, 2 * screen, 6 * screen) {
-            let it = &self.items[i];
-            if it.label.is_some() && (!details || it.size_label.is_some()) {
-                continue;
-            }
-            if started.elapsed() >= FIT_AHEAD_PIECE {
-                return (fitted, true);
-            }
-            self.ensure_texts(i, label_w, wide_w);
-            fitted += 1;
-        }
-        (fitted, false)
     }
 
     /// Fits item `i`'s name to `label_w` (`wide_w`: see `ensure_icons_and_labels`) and, for
@@ -2775,9 +2705,16 @@ impl FenceViewState {
     }
 
     pub(super) fn redraw_content(&mut self) -> Result<()> {
+        self.draw_content_frame(false)
+    }
+
+    pub(super) fn draw_content_frame(&mut self, animation: bool) -> Result<()> {
         // What the surface holds of the icons view, and whether this draw is a frame of a
         // scroll glide (`tick`): any other draw below starts from nothing.
-        let shown = self.content_shown.take();
+        let shown = self
+            .content_shown
+            .take()
+            .filter(|s| !self.device_lost && s.generation == self.content_panel.generation());
         let looks_shown = self.content_drawn.take();
         let scroll_frame = std::mem::take(&mut self.scroll_frame);
         self.sync_idle_fade(Instant::now());
@@ -2809,8 +2746,9 @@ impl FenceViewState {
             return self.redraw_script();
         }
         if self.row_metrics().is_some() {
-            return self.redraw_rows();
+            return self.redraw_rows(shown.filter(|s| animation && s.rows), looks_shown.as_ref());
         }
+        let shown = shown.filter(|s| !s.rows);
         let (cw, _) = self.content_size_px();
         let scale = self.scale();
         let width_dip = cw as f32 / scale;
@@ -2850,25 +2788,8 @@ impl FenceViewState {
                 if scrolls { "end before it" } else { "use the whole cell" }
             );
         }
-        // The rows in view plus one viewport above and below, and the same around where a
-        // running glide ends (End, PageDown, a thumb drag, a Peek reveal).
-        let target = self.scroll_target();
-        let near = |y: f32, h: f32, at: f32| y + h > at - view_h && y < at + 2.0 * view_h;
-        let count = self.items.len();
-        // While the icons stand apart for a drag, one in view may come from a room's width
-        // further up or down the list.
-        let reach = self.gap.as_ref().map_or(0, |g| g.n + g.own.len());
-        let rows_near = |at: f32| {
-            let r = band_range(&layout, count, at - view_h, at + 2.0 * view_h);
-            r.start.saturating_sub(reach)..(r.end + reach).min(count)
-        };
-        let (here, there) = (rows_near(scroll), rows_near(target));
         let draw_started = Instant::now();
-        self.ensure_icons_and_labels(label_w, wide_w, [here, there], |i| {
-            let c = grid.cell(i);
-            // Not for a cell right of the content (a 「桌面」 with more icons than cells).
-            c.x < width_dip && (reach > 0 || near(c.y, c.h, scroll) || near(c.y, c.h, target))
-        });
+        self.ensure_icons_and_labels(&layout, width_dip, view_h, label_w, wide_w);
         let labels_spent = draw_started.elapsed();
 
         let now = Instant::now();
@@ -2924,7 +2845,6 @@ impl FenceViewState {
                 scroll_frame
                     && self.behavior.software_rendering.get()
                     && scrolls
-                    && s.generation == self.content_panel.generation()
                     && s.size_px == surface_px
                     && s.view_h_px == view_h_px
                     && (view_h * scale - view_h_px as f32).abs() < 0.01
@@ -3163,7 +3083,7 @@ impl FenceViewState {
         let (pieces, all_why) = match &looks {
             None => (None, ""),
             Some(looks) => {
-                match self.content_parts(shown, looks_shown.as_ref(), looks, scale, surface_px) {
+                match Self::content_parts(shown, looks_shown.as_ref(), looks, scale, surface_px) {
                     Ok(pieces) => (Some(pieces), ""),
                     Err(why) => (None, why),
                 }
@@ -3221,6 +3141,7 @@ impl FenceViewState {
         self.content_drawn = looks.filter(|_| ok);
         self.note_draw_result(ok);
         self.content_shown = ok.then_some(ContentShown {
+            rows: false,
             generation: self.content_panel.generation(),
             size_px: surface_px,
             view_h_px,
@@ -3242,7 +3163,6 @@ impl FenceViewState {
             piece_count,
             all_why,
         );
-        self.arm_fit_ahead();
         Ok(())
     }
 
@@ -3250,7 +3170,6 @@ impl FenceViewState {
     /// the last draw, when only cells changed and they are few; else why the whole surface
     /// is drawn. `shown` and `last`: what `redraw_content` kept of the last draw.
     fn content_parts(
-        &self,
         shown: Option<ContentShown>,
         last: Option<&ContentDrawn>,
         now: &ContentDrawn,
@@ -3269,10 +3188,7 @@ impl FenceViewState {
         let Some(shown) = shown else {
             return Err("first draw of this view");
         };
-        if shown.generation != self.content_panel.generation()
-            || shown.size_px != (width, height)
-            || self.device_lost
-        {
+        if shown.size_px != (width, height) {
             return Err("new surface");
         }
         let Some(last) = last else {
@@ -3319,7 +3235,7 @@ impl FenceViewState {
             .sum();
         // Nothing looks different: the draw was asked for by name (a new fence, a setting),
         // and what it is for may be something no cell's number tells. Everything is drawn.
-        if parts.is_empty() {
+        if parts.is_empty() && !shown.rows {
             return Err("nothing changed");
         }
         if parts.len() > MAX_PARTS || area * 2 > width as i64 * height as i64 {
@@ -3363,7 +3279,11 @@ impl FenceViewState {
     }
 
     /// List / Details: rows below an optional fixed header.
-    pub(super) fn redraw_rows(&mut self) -> Result<()> {
+    fn redraw_rows(
+        &mut self,
+        previous: Option<ContentShown>,
+        last: Option<&ContentDrawn>,
+    ) -> Result<()> {
         let Some(metrics) = self.row_metrics() else {
             return Ok(());
         };
@@ -3391,24 +3311,8 @@ impl FenceViewState {
         let cols = self.columns_at(width_dip, scrolls);
         let text_w = (cols.name_w - metrics.icon - 8.0 - 4.0).max(20.0);
         let scroll = self.scroll_y;
-        // The rows in view plus one viewport above and below, and the same around where a
-        // running glide ends (as in `redraw_content`).
-        let target = self.scroll_target();
-        let near = |y: f32, h: f32, at: f32| y + h > at - view_h && y < at + 2.0 * view_h;
-        let count = self.items.len();
-        // While the icons stand apart for a drag, one in view may come from a room's width
-        // further up or down the list.
-        let reach = self.gap.as_ref().map_or(0, |g| g.n + g.own.len());
-        let rows_near = |at: f32| {
-            let r = band_range(&layout, count, at - view_h, at + 2.0 * view_h);
-            r.start.saturating_sub(reach)..(r.end + reach).min(count)
-        };
-        let (here, there) = (rows_near(scroll), rows_near(target));
         let draw_started = Instant::now();
-        self.ensure_icons_and_labels(text_w, text_w, [here, there], |i| {
-            let c = layout.cell(i);
-            reach > 0 || near(c.y, c.h, scroll) || near(c.y, c.h, target)
-        });
+        self.ensure_icons_and_labels(&layout, width_dip, view_h, text_w, text_w);
         let labels_spent = draw_started.elapsed();
 
         let now = Instant::now();
@@ -3599,33 +3503,95 @@ impl FenceViewState {
             None
         };
         let opacity = self.material_opacity();
-        let ok = self
-            .content_panel
-            .draw_ex(self.dpi, |session, clip, wd, hd| {
-                chrome.draw_rows(
-                    session,
-                    Some(clip),
-                    &theme,
-                    scale,
-                    &mut bitmaps.borrow_mut(),
-                    wd,
-                    hd,
-                    &draw,
-                    backdrop.as_ref().map(|b| (b, opacity, self.style.tint)),
-                )
-            })?;
+        // Only animation ticks may reuse a stationary row surface. Explicit repaints,
+        // scrolls, glass sampling, header fades and whole-surface effects start fresh.
+        let panel = &self.content_panel;
+        let size_px = panel.size_px();
+        let stable = backdrop.is_none()
+            && !rows.is_empty()
+            && self.item_motion.is_empty()
+            && self.leaving.is_empty()
+            && self.gap.is_none()
+            && !dragging
+            && !self.device_lost
+            && draw.marquee.is_none()
+            && draw.insert_caret.is_none()
+            && draw.drop_highlight == 0.
+            && draw.empty_text.is_none()
+            && draw.empty_action.is_none()
+            && header_pressed.is_none()
+            && header_alphas.iter().all(|(_, a)| *a == 0.);
+        let looks = stable.then(|| ContentDrawn {
+            theme,
+            bar: scrollbar,
+            shared: ((scroll.to_bits() as u64) << 32)
+                | u64::from(draw.selection_inactive.to_bits()),
+            cells: rows
+                .iter()
+                .map(|r| ([0., r.y - 2., width_dip, r.y + r.h + 2.], row_signature(r)))
+                .collect(),
+        });
+        let pieces = looks
+            .as_ref()
+            .and_then(|now| Self::content_parts(previous, last, now, scale, size_px).ok());
+        let paint = |session: &pecofence_render::DrawingSession<'_>,
+                     clip: &pecofence_render::Clip<'_>,
+                     wd,
+                     hd,
+                     visible: &[RowCell<'_>]| {
+            chrome.draw_rows(
+                session,
+                Some(clip),
+                &theme,
+                scale,
+                &mut bitmaps.borrow_mut(),
+                wd,
+                hd,
+                &RowsDraw {
+                    rows: visible,
+                    ..draw
+                },
+                backdrop.as_ref().map(|b| (b, opacity, self.style.tint)),
+            )
+        };
+        let ok = if let Some(parts) = &pieces {
+            let mut ok = true;
+            for &part in parts {
+                let top = part[1] as f32 / scale - 2.;
+                let bottom = part[3] as f32 / scale + 2.;
+                let start = rows.partition_point(|r| r.y + r.h <= top);
+                let end = rows.partition_point(|r| r.y < bottom);
+                ok = panel.draw_part(self.dpi, part, |s, c, w, h| {
+                    paint(s, c, w, h, &rows[start..end])
+                })?;
+                if !ok {
+                    break;
+                }
+            }
+            ok
+        } else {
+            panel.draw_ex(self.dpi, |s, c, w, h| paint(s, c, w, h, &rows))?
+        };
+        self.content_drawn = looks.filter(|_| ok);
+        self.content_shown = self.content_drawn.as_ref().map(|_| ContentShown {
+            rows: true,
+            generation: panel.generation(),
+            size_px,
+            view_h_px: (view_h * scale).round() as i32,
+            scroll_px: (scroll * scale).round() as i32,
+            bar_thin: false,
+        });
         self.note_draw_result(ok);
         self.note_content_fades(now);
         self.log_content_draw(
             draw_started,
             labels_spent,
             placed_count,
-            "all",
+            if pieces.is_some() { "row bands" } else { "all" },
             Duration::ZERO,
-            0,
+            pieces.as_ref().map_or(0, Vec::len),
             "rows",
         );
-        self.arm_fit_ahead();
         Ok(())
     }
 }
@@ -3868,6 +3834,75 @@ mod scroll_part_tests {
 
 #[cfg(test)]
 mod parts_tests {
+    #[test]
+    fn workspace_damage_only_changed_rows() {
+        use super::*;
+        let prior = Some(ContentShown {
+            rows: true,
+            generation: 1,
+            size_px: (800, 400),
+            view_h_px: 400,
+            scroll_px: 0,
+            bar_thin: false,
+        });
+        let sample = |changed| ContentDrawn {
+            theme: pecofence_render::Theme::dark(),
+            shared: 0,
+            bar: None,
+            cells: (0..10)
+                .map(|i| {
+                    (
+                        [0., i as f32 * 40., 800., (i + 1) as f32 * 40.],
+                        u64::from(i == changed),
+                    )
+                })
+                .collect(),
+        };
+        let old = sample(-1);
+        let parts = |now: &ContentDrawn| {
+            FenceViewState::content_parts(prior, Some(&old), now, 1., (800, 400))
+        };
+        assert_eq!(parts(&sample(2)).unwrap(), [[0, 80, 800, 120]]);
+        assert!(parts(&old).unwrap().is_empty());
+        let mut moved = sample(2);
+        moved.shared = 1;
+        assert!(parts(&moved).is_err());
+    }
+
+    #[test]
+    fn workspace_scroll_cache_releases_old_pages() {
+        use super::*;
+        let mut items = vec![
+            ItemView::new(
+                ItemId::new_v4(),
+                PathBuf::new(),
+                String::new(),
+                false,
+                IconKey::ByExt("pdf".into()),
+                true,
+                0,
+                0,
+                0
+            );
+            8000
+        ];
+        let icon = Rc::new(Image::default());
+        let mut old = [0..0, 0..0];
+        for t in 0..10000 {
+            let start = t * 13 % 7900;
+            let next = [start..start + 30, start + 20..start + 40];
+            release_outside(&mut items, &old, &next);
+            for i in band_indices(&next, items.len()) {
+                items[i].icon = Some(icon.clone());
+                items[i].label = Some("test".into());
+            }
+            assert_eq!(Rc::strong_count(&icon), 41);
+            old = next;
+        }
+        release_outside(&mut items, &old, &[0..0, 0..0]);
+        assert_eq!(Rc::strong_count(&icon), 1);
+        assert!(items.iter().all(|it| it.label.is_none()));
+    }
     use super::disjoint;
 
     #[test]

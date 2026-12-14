@@ -302,17 +302,14 @@ impl App {
         // 筛选: only what matches the fence's filter.
         let filter = self.fence_filter(fence.id);
         let started = Instant::now();
-        let items = self.state.items_of(fence);
-        let (listed, total) = (started.elapsed(), items.len());
-        let kept: Vec<_> = items
-            .into_iter()
-            .filter(|it| {
-                filter.as_deref().is_none_or(|q| {
-                    filter::filter_keeps(it, q) || self.workbench.note_matches(it, q)
-                })
-            })
-            .collect();
+        let kept = self.state.sorted_members(fence, false, |it| {
+            self.matches_filter(it, filter.as_deref())
+        });
+        let total = kept.len();
         let matched = started.elapsed();
+        let opts = &self.state.config.settings.workbench;
+        let show_unread = opts.recent
+            && fence.smart.as_ref().and_then(|s| s.template.as_deref()) == Some("papers");
         let views: Vec<ItemView> = self
             .workbench
             .displays(kept, fence, &self.state.config.settings.workbench)
@@ -331,20 +328,13 @@ impl App {
                     it.mtime,
                     it.size,
                 );
-                if fence.smart.as_ref().and_then(|s| s.template.as_deref()) == Some("papers")
-                    && self.state.config.settings.workbench.recent
-                {
+                if show_unread {
                     view.paper_unread = it.path().map(|p| self.workbench.unread(p));
                 }
                 view.caption = caption;
                 view.detail = detail;
-                if self.state.config.settings.workbench.tags {
-                    view.tag = self
-                        .state
-                        .config
-                        .settings
-                        .workbench
-                        .color(self.workbench.tag(it.path().unwrap_or("")));
+                if opts.tags {
+                    view.tag = opts.color(self.workbench.tag(it.path().unwrap_or("")));
                 }
                 view
             })
@@ -356,8 +346,7 @@ impl App {
                 fence = %fence.id,
                 items = total,
                 shown = views.len(),
-                sort_ms = ms(listed),
-                filter_ms = ms(matched - listed),
+                filter_sort_ms = ms(matched),
                 views_ms = ms(started.elapsed() - matched),
                 "item list built for the window"
             );

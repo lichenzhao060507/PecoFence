@@ -109,37 +109,28 @@ impl App {
         }
         self.resync_windows();
     }
-    pub(super) fn study_actions(&self, menu: &PopupMenu, fence: FenceId, path: &str) {
-        let active = self.state.active_tab_of(self.state.host_of(fence));
-        let template = self
-            .state
-            .smart_spec(active)
-            .and_then(|s| s.template.as_deref());
+    pub(super) fn study_actions(&self, menu: &PopupMenu, template: Option<&str>, path: &str) {
         if !matches!(template, Some("papers" | "recentPapers")) {
             return;
         }
         let p = Path::new(path);
-        menu.item(PDF, "打开 PDF 原文", false, format_path(p, "pdf").is_none());
-        menu.item(
-            MD,
-            "打开 Markdown 笔记",
-            false,
-            format_path(p, "md").is_none(),
-        );
+        for (cmd, label, ext) in [
+            (PDF, "打开 PDF 原文", "pdf"),
+            (MD, "打开 Markdown 笔记", "md"),
+        ] {
+            menu.item(cmd, label, false, format_path(p, ext).is_none());
+        }
         if template == Some("papers") {
             let grouped = self.state.config.settings.workbench.group_sources;
             menu.item(GROUP, "按来源分组", grouped, false);
             if grouped {
-                menu.item(
-                    SOURCE,
-                    if self.workbench.collapsed.contains(&source(path)) {
-                        "展开这个来源"
-                    } else {
-                        "收起这个来源"
-                    },
-                    false,
-                    false,
-                );
+                let closed = self.workbench.collapsed.contains(&source(path));
+                let label = if closed {
+                    "展开这个来源"
+                } else {
+                    "收起这个来源"
+                };
+                menu.item(SOURCE, label, false, false);
             }
         }
     }

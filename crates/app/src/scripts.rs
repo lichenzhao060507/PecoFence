@@ -408,7 +408,8 @@ mod history;
 
 impl Stream {
     /// Starts `path`; `on_event` gets what to show and the end, on a reader thread.
-    pub fn start(
+    pub fn start<'a>(
+        peers: impl Iterator<Item = &'a Stream>,
         path: &Path,
         env: &RunEnv,
         on_event: impl Fn(StreamEvent) + Send + 'static,
@@ -416,11 +417,11 @@ impl Stream {
         if disk_space::matches(path) {
             return disk_space::start(on_event, env.disk_space);
         }
+        if let Some(kind) = deskplan::kind(path) {
+            return deskplan::subscribe(peers, path, env, kind, on_event);
+        }
         if let Some(chinese) = unchanged_status(path) {
             return status_screens(chinese, on_event);
-        }
-        if let Some(kind) = deskplan::kind(path) {
-            return deskplan::subscribe(path, env, kind, on_event);
         }
         Self::process(path, env, false, on_event)
     }
@@ -771,27 +772,39 @@ pub fn clean(text: &str) -> String {
 /// [`clean`] keeping `max_lines` lines at most.
 fn clean_to(text: &str, max_lines: usize) -> String {
     let text = text.trim_start_matches('\u{feff}');
-    let mut lines: Vec<String> = text
+    let cleaned;
+    let text = if text.contains('\x1b') {
+        cleaned = text
+            .split('\n')
+            .map(strip_escapes)
+            .collect::<Vec<_>>()
+            .join("\n");
+        &cleaned
+    } else {
+        text
+    };
+    let mut lines: Vec<_> = text
         .split('\n')
-        .map(|l| {
-            let l = strip_escapes(l.trim_end_matches('\r'));
-            let l = l.trim_end();
-            let limit = if pecofence_core::script_output::is_cells_line(l) {
+        .map(str::trim_end)
+        .skip_while(|l| l.is_empty())
+        .map(|line| {
+            let limit = if pecofence_core::script_output::is_cells_line(line) {
                 MAX_CELL_LINE_CHARS
             } else {
                 MAX_LINE_CHARS
             };
-            l.chars().take(limit).collect()
+            if line.len() > limit
+                && let Some((at, _)) = line.char_indices().nth(limit)
+            {
+                &line[..at]
+            } else {
+                line
+            }
         })
         .collect();
-    while lines.last().is_some_and(|l| l.is_empty()) {
+    while lines.last().is_some_and(|s| s.is_empty()) {
         lines.pop();
     }
-    let first = lines
-        .iter()
-        .position(|l| !l.is_empty())
-        .unwrap_or(lines.len());
-    lines.drain(..first);
     lines.truncate(max_lines);
     lines.join("\n")
 }

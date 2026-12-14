@@ -144,9 +144,7 @@ impl FenceWindow {
             rename_after_fade: None,
             unfold_cache: None,
             type_names: Default::default(),
-            fit_ahead_done: false,
-            fit_ahead_input: None,
-            fit_ahead_waits: 0,
+            resident: None,
             strip_kept: false,
             content_shown: None,
             scroll_frame: false,
@@ -1063,12 +1061,13 @@ impl FenceWindow {
     }
 
     /// Replaces the item list with layout motion (see `FenceViewState::replace_items`).
-    pub fn set_items(&self, items: Vec<ItemView>) {
+    pub fn set_items(&self, items: Vec<ItemView>, on_demand: bool) {
         self.with_view(|v| {
             // Selection / focus / hover ride along by item id (`remap_item_state`), so a sort,
             // a reorder drop, a rename or a watcher refresh keeps them on the same items while
             // the layout glide moves those items to their new cells.
             let keys_here = v.focus_visible;
+            v.resident = on_demand.then_some([0..items.len(), 0..0]);
             v.replace_items(items);
             v.drop_insert = None;
             // The caret's slot index means nothing in the new list.
@@ -1562,7 +1561,6 @@ impl FenceWindow {
                 item.label = None;
             }
             v.unfold_cache = None;
-            v.fit_ahead_done = false;
             v.snap_item_motion();
             let _ = v.redraw();
         });
@@ -2431,7 +2429,10 @@ impl FenceWindow {
             let px = (v.icon_fetch_dip() * (v.dpi as f32 / 96.0)).round() as u32;
             // A zoomed fence goes back to its own size: those pictures stay too.
             let own = crate::layout::icon_px(v.layout, v.icon_size, v.dpi);
-            for item in &v.items {
+            let all = [0..v.items.len(), 0..0];
+            for i in super::render::band_indices(v.resident.as_ref().unwrap_or(&all), v.items.len())
+            {
+                let item = &v.items[i];
                 out.insert(icons.draw_key(&item.icon_key, px));
                 if v.zoom_busy() && own != px {
                     out.insert(icons.draw_key(&item.icon_key, own));

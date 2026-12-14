@@ -2,7 +2,6 @@
 //! Only explicitly tagged DeskPlan launchers share the process.
 use super::*;
 use std::{
-    cell::RefCell,
     collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex, Weak},
@@ -23,13 +22,10 @@ pub(super) fn kind(path: &Path) -> Option<&'static str> {
 
 type Listeners = Arc<Mutex<HashMap<&'static str, Weak<Mutex<Display>>>>>;
 struct Hub {
+    folder: PathBuf,
     process: Stream,
     listeners: Listeners,
 }
-thread_local! {
-    static HOSTS:RefCell<HashMap<PathBuf,Weak<Hub>>>=RefCell::new(HashMap::new());
-}
-
 pub(super) struct Display {
     sink: Box<dyn Fn(StreamEvent) + Send>,
     pub last: String,
@@ -48,19 +44,18 @@ impl Display {
 fn deliver(listeners: &Listeners, event: StreamEvent) {
     match event {
         StreamEvent::Block(raw) => {
-            let Ok((k, text)) = serde_json::from_str::<(String, String)>(&raw) else {
+            let Ok((k, text)) = serde_json::from_str::<(&str, String)>(&raw) else {
                 return;
             };
-            let display = listeners
-                .lock()
-                .unwrap()
-                .get(k.as_str())
-                .and_then(Weak::upgrade);
+            let display = listeners.lock().unwrap().get(k).and_then(Weak::upgrade);
             if let Some(d) = display {
                 let mut d = d.lock().unwrap();
-                d.last = clean_to(&text, STREAM_MAX_LINES);
+                let text = clean_to(&text, STREAM_MAX_LINES);
+                if k == "focus" {
+                    d.last = text.clone();
+                }
                 if d.preview.is_none() {
-                    d.draw(d.last.clone());
+                    d.draw(text);
                 }
             }
         }
@@ -131,30 +126,30 @@ impl Panel {
     }
 }
 
-pub(super) fn subscribe(
+pub(super) fn subscribe<'a>(
+    peers: impl Iterator<Item = &'a Stream>,
     path: &Path,
     env: &RunEnv,
     kind: &'static str,
     sink: impl Fn(StreamEvent) + Send + 'static,
 ) -> Result<Stream, Outcome> {
-    let folder = path.parent().unwrap_or(Path::new(".")).to_owned();
-    let hub = HOSTS.with(|hosts| -> Result<_, Outcome> {
-        let mut hosts = hosts.borrow_mut();
-        if let Some(h) = hosts
-            .get(&folder)
-            .and_then(Weak::upgrade)
-            .filter(|h| h.process.running())
-        {
-            return Ok(h);
-        }
-        hosts.retain(|_, h| h.strong_count() > 0);
+    let folder = path.parent().unwrap_or(Path::new("."));
+    let existing = peers
+        .filter_map(|s| s.panel.as_ref())
+        .map(|p| &p.hub)
+        .find(|h| h.folder == folder && h.process.running());
+    let hub = if let Some(hub) = existing {
+        hub.clone()
+    } else {
         let listeners = Listeners::default();
         let targets = listeners.clone();
         let process = Stream::process(path, env, true, move |e| deliver(&targets, e))?;
-        let h = Arc::new(Hub { process, listeners });
-        hosts.insert(folder, Arc::downgrade(&h));
-        Ok(h)
-    })?;
+        Arc::new(Hub {
+            process,
+            listeners,
+            folder: folder.to_owned(),
+        })
+    };
     let display = Arc::new(Mutex::new(Display {
         sink: Box::new(sink),
         last: String::new(),

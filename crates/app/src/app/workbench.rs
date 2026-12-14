@@ -22,10 +22,10 @@ struct Extras {
     notes: HashMap<String, String>,
     identities: HashMap<String, Identity>,
 }
-#[derive(serde::Serialize, serde::Deserialize)]
-struct Saved {
-    lists: Lists,
-    extra: Extras,
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Saved<L = Lists, E = Extras> {
+    lists: L,
+    extra: E,
 }
 
 pub(super) const FAVORITE: u32 = 120;
@@ -33,6 +33,7 @@ pub(super) const CLEAR: u32 = 121;
 pub(super) const DONE: u32 = 124;
 pub(super) const FORGET: u32 = 125;
 type Lists = (Vec<String>, Vec<String>, HashMap<String, u8>);
+#[derive(Default)]
 pub(super) struct Library {
     file: PathBuf,
     data: Lists,
@@ -45,7 +46,11 @@ pub(super) struct Library {
     editing: Option<(String, String)>,
 }
 fn key(path: &str) -> String {
-    path.replace('/', "\\").to_lowercase()
+    if path.contains('/') {
+        path.replace('/', "\\").to_lowercase()
+    } else {
+        path.to_lowercase()
+    }
 }
 fn present(list: &[String], path: &str) -> bool {
     let k = key(path);
@@ -63,25 +68,21 @@ fn remember(list: &mut Vec<String>, path: String) {
 impl Library {
     pub(super) fn load(file: PathBuf) -> Self {
         let data = match fs::read(&file) {
-            Ok(bytes) => serde_json::from_slice::<Saved>(&bytes).ok().or_else(|| {
+            // Older exports store the three lists as a JSON array.
+            Ok(bytes) if bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'[') => {
                 serde_json::from_slice::<Lists>(&bytes)
                     .ok()
                     .map(|lists| Saved {
                         lists,
-                        extra: Extras::default(),
+                        ..Default::default()
                     })
-            }),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Saved {
-                lists: Lists::default(),
-                extra: Extras::default(),
-            }),
+            }
+            Ok(bytes) => serde_json::from_slice::<Saved>(&bytes).ok(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Saved::default()),
             Err(_) => None,
         };
         let readable = data.is_some();
-        let Saved { lists, mut extra } = data.unwrap_or_else(|| Saved {
-            lists: Lists::default(),
-            extra: Extras::default(),
-        });
+        let Saved { lists, mut extra } = data.unwrap_or_default();
         extra
             .read_papers
             .extend(extra.reading.iter().map(|p| studies::paper_id(p)));
@@ -89,12 +90,8 @@ impl Library {
             file,
             readable,
             extra,
-            pending: None,
-            editing: None,
-            collapsed: HashSet::new(),
-            launching: HashSet::new(),
-            unfolded: HashSet::new(),
             data: lists,
+            ..Default::default()
         }
     }
     fn save(&self) -> std::io::Result<()> {
@@ -104,7 +101,10 @@ impl Library {
         let temp = self.file.with_extension("json.part");
         fs::write(
             &temp,
-            serde_json::to_vec(&serde_json::json!({"lists":self.data,"extra":self.extra}))?,
+            serde_json::to_vec(&Saved {
+                lists: &self.data,
+                extra: &self.extra,
+            })?,
         )?;
         fs::rename(temp, &self.file)
     }
@@ -119,25 +119,14 @@ impl Library {
         template: &str,
         settings: &pecofence_core::workbench::Workbench,
     ) -> Option<Vec<String>> {
-        match template {
-            "tagged" => Some(if settings.tags {
-                self.data.2.keys().cloned().collect()
-            } else {
-                vec![]
-            }),
-            "favorites" => Some(if settings.favorites {
-                self.data.0.clone()
-            } else {
-                vec![]
-            }),
-            "recentPapers" => Some(self.extra.reading.clone()),
-            "recentFiles" => Some(if settings.recent {
-                self.data.1.clone()
-            } else {
-                vec![]
-            }),
-            _ => None,
-        }
+        Some(match template {
+            "tagged" if settings.tags => self.data.2.keys().cloned().collect(),
+            "favorites" if settings.favorites => self.data.0.clone(),
+            "recentFiles" if settings.recent => self.data.1.clone(),
+            "recentPapers" => self.extra.reading.clone(),
+            "tagged" | "favorites" | "recentFiles" => Vec::new(),
+            _ => return None,
+        })
     }
 }
 impl App {
@@ -165,73 +154,49 @@ impl App {
         }
         let opts = &self.state.config.settings.workbench;
         let all_pinned = paths.iter().all(|p| self.workbench.pinned(p));
-        menu.item(
-            PIN,
-            if all_pinned {
-                "取消置顶"
-            } else {
-                "置顶显示"
-            },
-            false,
-            false,
-        );
+        let toggle =
+            |id, enabled, off, on| menu.item(id, if enabled { off } else { on }, false, false);
+        toggle(PIN, all_pinned, "取消置顶", "置顶显示");
         if let [only] = items {
-            self.study_actions(menu, fence, &paths[0]);
+            let active = self.state.active_tab_of(self.state.host_of(fence));
+            let template = self
+                .state
+                .smart_spec(active)
+                .and_then(|s| s.template.as_deref());
+            self.study_actions(menu, template, &paths[0]);
             menu.item(NOTE, "文件备注与到期提醒…", false, false);
-            if self.is_paper_view(fence)
+            if template == Some("papers")
+                && opts.fold_papers
+                && !opts.group_sources
                 && let Some(item) = self.state.item(*only)
+                && let Some(f) = self.state.fence(active)
             {
                 let k = paper_key(item);
-                let opened = self.workbench.unfolded.contains(&k);
                 if self
                     .state
-                    .fence(self.state.active_tab_of(self.state.host_of(fence)))
-                    .is_some_and(|f| {
-                        self.state
-                            .unsorted_items_of(f)
-                            .filter(|other| paper_key(other) == k)
-                            .take(2)
-                            .count()
-                            > 1
-                    })
+                    .unsorted_items_of(f)
+                    .filter(|other| paper_key(other) == k)
+                    .nth(1)
+                    .is_some()
                 {
-                    menu.item(
+                    toggle(
                         FOLD,
-                        if opened {
-                            "收起同名文献"
-                        } else {
-                            "展开同名文献 · 查看各路径"
-                        },
-                        false,
-                        false,
+                        self.workbench.unfolded.contains(&k),
+                        "收起同名文献",
+                        "展开同名文献 · 查看各路径",
                     );
                 }
             }
         }
         if opts.favorites {
             let all = paths.iter().all(|p| present(&self.workbench.data.0, p));
-            menu.item(
-                FAVORITE,
-                if all {
-                    "移出收藏夹"
-                } else {
-                    "加入收藏夹"
-                },
-                false,
-                false,
-            );
+            toggle(FAVORITE, all, "移出收藏夹", "加入收藏夹");
         }
         if opts.tags {
             let tags = PopupMenu::new();
-            for (i, name) in [
-                "清除标签",
-                opts.tag_names[0].as_str(),
-                opts.tag_names[1].as_str(),
-                opts.tag_names[2].as_str(),
-            ]
-            .iter()
-            .enumerate()
-            {
+            let names =
+                std::iter::once("清除标签").chain(opts.tag_names.iter().map(String::as_str));
+            for (i, name) in names.enumerate() {
                 tags.item(
                     CLEAR + i as u32,
                     name,
@@ -412,6 +377,8 @@ fn workspace_local_library_round_trip() {
     let restored = Library::load(path.clone());
     assert!(present(&restored.data.0, "c:/data/论文.pdf"));
     assert_eq!(restored.tag("C:/DATA/论文.pdf"), 2);
+    fs::write(&path, serde_json::to_vec(&l.data).unwrap()).unwrap();
+    assert_eq!(Library::load(path.clone()).data, l.data);
     fs::write(&path, b"bad json").unwrap();
     assert!(Library::load(path.clone()).save().is_err());
     assert_eq!(fs::read(&path).unwrap(), b"bad json");

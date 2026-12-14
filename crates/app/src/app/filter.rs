@@ -189,26 +189,41 @@ impl App {
     }
 
     /// 筛选: how many items fence `f` shows now and has without its filter.
+    pub(super) fn matches_filter(&self, it: &pecofence_core::Item, q: Option<&str>) -> bool {
+        q.is_none_or(|q| filter_keeps(it, q) || self.workbench.note_matches(it, q))
+    }
+
+    /// Counts must agree with folded rows even for a tab that has no window.
+    pub(super) fn shown_count(&self, f: &pecofence_core::Fence) -> usize {
+        let query = self.fence_filter(f.id);
+        let items = self
+            .state
+            .unsorted_items_of(f)
+            .filter(|it| self.matches_filter(it, query.as_deref()));
+        self.workbench
+            .visible_count(items, f, &self.state.config.settings.workbench)
+    }
+
     fn filter_counts(&self, f: &pecofence_core::Fence) -> (usize, usize) {
         // Counted, never shown: without the sort of the whole folder.
-        let items: Vec<&pecofence_core::Item> = self.state.unsorted_items_of(f).collect();
+        let items = self.state.unsorted_items_of(f);
+        let total = items.len();
         let shown = match self.fence_filter(f.id) {
-            None => items.len(),
-            // The window that shows this fence shows exactly the matches (`item_views`): they
-            // are not matched a second time for the count.
+            None => total,
             Some(q) => self
                 .fences
                 .get(&self.state.host_of(f.id))
                 .filter(|w| w.active_fence() == f.id)
                 .map(|w| w.item_count())
                 .unwrap_or_else(|| {
-                    items
-                        .iter()
-                        .filter(|it| filter_keeps(it, &q) || self.workbench.note_matches(it, &q))
-                        .count()
+                    self.workbench.visible_count(
+                        items.filter(|it| self.matches_filter(it, Some(&q))),
+                        f,
+                        &self.state.config.settings.workbench,
+                    )
                 }),
         };
-        (shown, items.len())
+        (shown, total)
     }
 
     /// 筛选: the count in the open box ("4 / 31", all of them while the text is empty), and the

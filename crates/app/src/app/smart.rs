@@ -1460,7 +1460,7 @@ impl App {
         (found && run.total > spec.limit && self.fence_filter(f.id).is_none()).then(|| {
             pecofence_core::i18n::format(
                 "显示最新的 {0} 个，共找到 {1} 个",
-                &[self.item_views(f).len().to_string(), run.total.to_string()],
+                &[self.shown_count(f).to_string(), run.total.to_string()],
             )
         })
     }
@@ -1535,7 +1535,7 @@ impl App {
         let found = matches!(source, SmartSource::Everything | SmartSource::Folder)
             && !run.is_some_and(|r| r.missing);
         let count = found.then(|| {
-            let shown = self.item_views(f).len();
+            let shown = self.shown_count(f);
             let cut =
                 run.is_some_and(|r| r.total > spec.limit) && self.fence_filter(f.id).is_none();
             format!("{shown}{}", if cut { "+" } else { "" })

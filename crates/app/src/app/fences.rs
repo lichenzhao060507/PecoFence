@@ -106,7 +106,7 @@ impl App {
             if let Some(w) = self.fences.get(&fence.id) {
                 w.set_tabs(tabs, active);
                 w.set_group_by_date(shown.view.group_by_date);
-                w.set_items(items);
+                w.set_items(items, crate::state::viewport_only(&shown));
                 // The window may have been kept across a layout switch (same FenceId, other
                 // per-fence view flags): push every persisted flag, not just items/title.
                 self.apply_fence_view(fence.id);
@@ -235,7 +235,7 @@ impl App {
                     // After `set_tabs`, whose content swap draws the outgoing items once more.
                     w.set_incoming_tab_view(GridSpec::of(&f.view));
                 }
-                w.set_items(self.item_views(f));
+                w.set_items(self.item_views(f), crate::state::viewport_only(f));
                 w.set_sort_indicator(self.state.shown_sort(f), f.view.reverse);
             }
         }
@@ -390,7 +390,7 @@ impl App {
                 w.set_tabs(self.tab_views(id), active);
                 w.set_group_by_date(f.view.group_by_date);
                 if !unchanged {
-                    w.set_items(items);
+                    w.set_items(items, crate::state::viewport_only(f));
                 }
             }
             self.apply_auto_height(id);

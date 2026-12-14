@@ -60,13 +60,19 @@ fn thumbnail(data: &DataPackageView, path: &Path) -> Result<String> {
     Ok(format!("{w} × {h}"))
 }
 
-fn row(item: &ClipboardHistoryItem, i: usize, path: &Path) -> Result<String> {
+fn row(
+    item: &ClipboardHistoryItem,
+    i: usize,
+    images: &mut Vec<std::path::PathBuf>,
+) -> Result<String> {
     let data = item.Content()?;
     let mut image = String::new();
     let label = if data.Contains(&StandardDataFormats::Text()?)? {
         snippet(&data.GetTextAsync()?.join()?.to_string_lossy())
     } else if data.Contains(&StandardDataFormats::Bitmap()?)? {
-        let label = thumbnail(&data, path)?;
+        let path = std::env::temp_dir().join(format!("PecoPreview-{}.png", uuid::Uuid::new_v4()));
+        images.push(path.clone());
+        let label = thumbnail(&data, &path)?;
         image = format!(
             " | color=#F2F3F5 action=recopy-{i} image=\"{}\" width=116 height=64 :: ",
             path.display()
@@ -138,59 +144,44 @@ pub(super) fn show(
         f(&mut d);
         true
     };
-    let dir = std::env::temp_dir().join(format!("PecoPreview-{}", uuid::Uuid::new_v4()));
     let _sta = pecofence_platform::com::StaGuard::init();
     let history = items();
+    let message = if history.is_ok() {
+        ""
+    } else {
+        "系统历史不可用，请检查 Windows 剪贴板历史开关。"
+    };
+    let entries = history.unwrap_or_default();
     let mut rows = Vec::new();
     let mut click = None;
-    if let Ok(entries) = &history {
-        if entries.is_empty() {
-            active(&|d| d.draw(screen(&d.last, &[], false, "")));
-        }
-        let created = std::fs::create_dir(&dir).is_ok();
-        for (i, entry) in entries.iter().enumerate() {
-            if token.strong_count() == 0 || started.elapsed() >= Duration::from_secs(45) {
-                break;
-            }
-            if let Ok(idx) = rx.try_recv() {
-                click = Some(idx);
-                break;
-            }
-            let path = dir.join(format!("{i}.png"));
-            rows.push(
-                row(entry, i, if created { &path } else { Path::new("") })
-                    .unwrap_or_else(|_| format!("预览不可用 | action=recopy-{i}")),
-            );
-            let more = i + 1 < entries.len();
-            if (i % 3 == 0 || !more) && !active(&|d| d.draw(screen(&d.last, &rows, more, ""))) {
-                break;
-            }
-        }
-        if token.strong_count() > 0 {
-            click = click.or_else(|| {
-                rx.recv_timeout(Duration::from_secs(45).saturating_sub(started.elapsed()))
-                    .ok()
-            });
-        }
-        if created {
-            for i in 0..rows.len() {
-                let _ = std::fs::remove_file(dir.join(format!("{i}.png")));
-            }
-            let _ = std::fs::remove_dir(&dir);
-        }
-    } else if active(&|d| {
-        d.draw(screen(
-            &d.last,
-            &[],
-            false,
-            "系统历史不可用，请检查 Windows 剪贴板历史开关。",
-        ))
-    }) {
-        let _ = rx.recv_timeout(Duration::from_secs(45).saturating_sub(started.elapsed()));
+    if entries.is_empty() {
+        active(&|d| d.draw(screen(&d.last, &[], false, message)));
     }
-    if let (Some(idx), Ok(entries)) = (click, history)
+    let mut images = Vec::new();
+    let remaining = || Duration::from_secs(45).saturating_sub(started.elapsed());
+    for (i, entry) in entries.iter().enumerate() {
+        if token.strong_count() == 0 || remaining().is_zero() {
+            break;
+        }
+        if let Ok(idx) = rx.try_recv() {
+            click = Some(idx);
+            break;
+        }
+        rows.push(
+            row(entry, i, &mut images)
+                .unwrap_or_else(|_| format!("预览不可用 | action=recopy-{i}")),
+        );
+        let more = i + 1 < entries.len();
+        if (i % 3 == 0 || !more) && !active(&|d| d.draw(screen(&d.last, &rows, more, ""))) {
+            break;
+        }
+    }
+    let click = click.or_else(|| rx.recv_timeout(remaining()).ok());
+    for path in images {
+        let _ = std::fs::remove_file(path);
+    }
+    if let Some(item) = click.and_then(|idx| entries.get(idx))
         && token.strong_count() > 0
-        && let Some(item) = entries.get(idx)
     {
         let success =
             Clipboard::SetHistoryItemAsContent(item) == Ok(SetHistoryItemAsContentStatus::Success);
@@ -214,9 +205,12 @@ fn workspace_clipboard_text() {
 fn workspace_history_live() {
     let _sta = pecofence_platform::com::StaGuard::init().unwrap();
     let history = items().unwrap();
-    let p = std::env::temp_dir().join(format!("test-{}.png", uuid::Uuid::new_v4()));
+    let mut images = Vec::new();
     for (i, item) in history.iter().enumerate() {
-        assert!(row(item, i, &p).is_ok());
-        let _ = std::fs::remove_file(&p);
+        let result = row(item, i, &mut images);
+        for path in images.drain(..) {
+            let _ = std::fs::remove_file(path);
+        }
+        assert!(result.is_ok());
     }
 }

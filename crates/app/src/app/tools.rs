@@ -421,9 +421,7 @@ impl App {
                     w.set_script(Some(ScriptView {
                         rows: view.rows.first().cloned().into_iter().collect(),
                         caption: view.caption.clone(),
-                        footer: String::new(),
-                        footer_short: String::new(),
-                        quiet: false,
+                        ..Default::default()
                     }));
                 } else {
                     w.set_shared_script(Some(view.clone()));
@@ -447,10 +445,7 @@ impl App {
                 rows: ScriptRowView::plain(i18n::text(
                     "还没有选择脚本。右键这个栅栏，选“选择脚本…”。",
                 )),
-                footer: String::new(),
-                footer_short: String::new(),
-                quiet: false,
-                caption: None,
+                ..Default::default()
             };
         };
         let plugin = super::plugins::plugin_id(&spec.path);
@@ -466,9 +461,7 @@ impl App {
             return ScriptView {
                 rows: ScriptRowView::plain(&text),
                 footer: name,
-                footer_short: String::new(),
-                quiet: false,
-                caption: None,
+                ..Default::default()
             };
         }
         if let Some(view) = plugin.and_then(|_| self.light_view(id)) {
@@ -482,22 +475,35 @@ impl App {
                 .get(&id)
                 .is_none_or(|begun| begun.elapsed() >= QUIET_RUN);
         let Some((outcome, at)) = self.script_runs.last.get(&id) else {
-            // The first run: the body says that it runs, where the rows will be.
             return ScriptView {
-                rows: Vec::new(),
                 footer: name,
-                footer_short: String::new(),
                 quiet: true,
-                caption: None,
+                ..Default::default()
             };
         };
+        if let Outcome::Done(text) = outcome
+            && (text.lines().any(|l| l.starts_with(" | pane=")) || text.contains("@summary "))
+        {
+            let caption = self
+                .state
+                .fence(id)
+                .filter(|_| self.state.config.settings.workbench.header_activity)
+                .and_then(|f| workbench_caption(&f.title, text));
+            return ScriptView {
+                rows: ScriptRowView::from_output(text),
+                caption,
+                ..Default::default()
+            };
+        }
         let when = pecofence_platform::fileinfo::format_local_time(*at);
-        // The body holds the output, or what went wrong; the footer names the script and says
-        // when it ran.
-        let (text, status) = match outcome {
-            Outcome::Done(text) => (text.clone(), Some(i18n::format("{0} 更新", &[when]))),
-            Outcome::Failed { code, text, .. } => (
-                text.clone(),
+        let plain = |msg: &'static str| (ScriptRowView::plain(i18n::text(msg)), None);
+        let (rows, status) = match outcome {
+            Outcome::Done(text) => (
+                ScriptRowView::from_output(text),
+                Some(i18n::format("{0} 更新", &[when])),
+            ),
+            Outcome::Failed { code, text, error } => (
+                ScriptRowView::failed(pecofence_core::script_output::error_line(error), text),
                 Some(i18n::format(
                     "{0} 运行出错（退出代码 {1}）",
                     &[
@@ -507,18 +513,14 @@ impl App {
                 )),
             ),
             Outcome::TimedOut => (
-                i18n::format("{0} 超过 10 秒没有结束，已停止", &[when]),
+                ScriptRowView::plain(&i18n::format("{0} 超过 10 秒没有结束，已停止", &[when])),
                 None,
             ),
-            Outcome::Missing => (i18n::text("找不到这个文件").to_string(), None),
-            Outcome::Unsupported => (
-                i18n::text("不能运行这种文件（支持 .ps1、.py、.cmd、.bat、.js、.exe）").to_string(),
-                None,
-            ),
-            Outcome::NotStarted(_) => (
-                i18n::text("无法启动，检查是否装了运行它的程序（如 Python）").to_string(),
-                None,
-            ),
+            Outcome::Missing => plain("找不到这个文件"),
+            Outcome::Unsupported => {
+                plain("不能运行这种文件（支持 .ps1、.py、.cmd、.bat、.js、.exe）")
+            }
+            Outcome::NotStarted(_) => plain("无法启动，检查是否装了运行它的程序（如 Python）"),
         };
         // The status alone, for a fence too narrow for the script's name before it.
         let (status, short) = match (running, status) {
@@ -529,30 +531,11 @@ impl App {
             (false, Some(status)) => (format!("{name} · {status}"), status),
             (false, None) => (name, String::new()),
         };
-        // Only a finished run's output is read as rows with actions; an error shows as text.
-        let rows = match outcome {
-            Outcome::Done(_) => ScriptRowView::from_output(&text),
-            // What went wrong first, then what the script printed until it failed.
-            Outcome::Failed { error, .. } => {
-                ScriptRowView::failed(pecofence_core::script_output::error_line(error), &text)
-            }
-            _ => ScriptRowView::plain(&text),
-        };
-        let custom = matches!(outcome, Outcome::Done(_))
-            && (text.lines().any(|l| l.starts_with(" | pane=")) || text.contains("@summary "));
-        let caption = (custom && self.state.config.settings.workbench.header_activity)
-            .then(|| {
-                self.state
-                    .fence(id)
-                    .and_then(|f| workbench_caption(&f.title, &text))
-            })
-            .flatten();
         ScriptView {
             rows,
-            footer: if custom { String::new() } else { status },
-            footer_short: if custom { String::new() } else { short },
-            quiet: false,
-            caption,
+            footer: status,
+            footer_short: short,
+            ..Default::default()
         }
     }
 
@@ -680,14 +663,13 @@ impl App {
             }
             return self.push_tool_view(self.state.host_of(id));
         }
-        if self
+        let running = self
             .script_runs
             .streams
             .get(&id)
-            .is_some_and(|(p, _, _)| *p == spec.path)
-            || crate::scripts::is_streamable(&path)
-        {
-            self.start_stream(id, &spec, action);
+            .is_some_and(|(p, _, _)| *p == spec.path);
+        if running || crate::scripts::is_streamable(&path) {
+            self.start_stream(id, &spec, action, running);
             return;
         }
         if self.script_runs.running.contains_key(&id) {
@@ -718,25 +700,18 @@ impl App {
             "script fence run started"
         );
         let env = self.script_env(id, action.unwrap_or_default());
-        let tx = self.script_runs.tx.clone();
-        let control = self.control.hwnd().0 as isize;
+        let send = self.script_sender();
         let started = std::thread::Builder::new()
             .name("pecofence-script".into())
             .spawn(move || {
                 let begun = Instant::now();
                 let outcome = crate::scripts::run(&path, &env);
-                let _ = tx.send(ScriptMsg::Ran {
+                send(ScriptMsg::Ran {
                     id,
                     outcome,
                     at: pecofence_core::now_unix(),
                     ms: begun.elapsed().as_millis(),
                 });
-                window::post_message(
-                    HWND(control as *mut core::ffi::c_void),
-                    crate::commands::WM_APP_SCRIPT_DONE,
-                    0,
-                    0,
-                );
             });
         if let Err(e) = started {
             tracing::warn!(%id, error = %e, "script thread failed");
@@ -747,33 +722,31 @@ impl App {
 
     /// A streaming script for fence `id`: started when it is not running; a running one gets
     /// `action` as a line on its input.
-    fn start_stream(&mut self, id: FenceId, spec: &ScriptSpec, action: Option<String>) {
-        let running = self
-            .script_runs
-            .streams
-            .get(&id)
-            .is_some_and(|(p, _, _)| *p == spec.path);
+    fn start_stream(
+        &mut self,
+        id: FenceId,
+        spec: &ScriptSpec,
+        action: Option<String>,
+        running: bool,
+    ) {
         if !running {
             let start = self.script_runs.next_stream;
             self.script_runs.next_stream += 1;
             let env = self.script_env(id, String::new());
-            let tx = self.script_runs.tx.clone();
-            let control = self.control.hwnd().0 as isize;
-            let started =
-                crate::scripts::Stream::start(&self.script_file(&spec.path), &env, move |event| {
-                    let _ = tx.send(ScriptMsg::Stream {
+            let send = self.script_sender();
+            let started = crate::scripts::Stream::start(
+                self.script_runs.streams.values().map(|s| &s.2),
+                &self.script_file(&spec.path),
+                &env,
+                move |event| {
+                    send(ScriptMsg::Stream {
                         id,
                         start,
                         event,
                         at: pecofence_core::now_unix(),
                     });
-                    window::post_message(
-                        HWND(control as *mut core::ffi::c_void),
-                        crate::commands::WM_APP_SCRIPT_DONE,
-                        0,
-                        0,
-                    );
-                });
+                },
+            );
             match started {
                 Ok(stream) => {
                     tracing::info!(%id, start, "script fence stream started");
@@ -984,7 +957,12 @@ impl App {
         }
         let (serial, window) = {
             let rows = match &content {
-                RowsContent::Script(Outcome::Done(text), _) => {
+                RowsContent::Script(Outcome::Done(text), _)
+                    if text
+                        .as_bytes()
+                        .windows(5)
+                        .any(|k| k.eq_ignore_ascii_case(b"image")) =>
+                {
                     std::borrow::Cow::Owned(ScriptRowView::from_output(text))
                 }
                 RowsContent::Script(..) => std::borrow::Cow::Owned(Vec::new()),
@@ -1077,6 +1055,20 @@ impl App {
                     "the window that decoded their pictures is gone",
                 );
             }
+        }
+    }
+
+    fn script_sender(&self) -> impl Fn(ScriptMsg) + Send + use<> {
+        let tx = self.script_runs.tx.clone();
+        let control = self.control.hwnd().0 as isize;
+        move |msg| {
+            let _ = tx.send(msg);
+            window::post_message(
+                HWND(control as *mut core::ffi::c_void),
+                crate::commands::WM_APP_SCRIPT_DONE,
+                0,
+                0,
+            );
         }
     }
 
@@ -1197,22 +1189,23 @@ impl App {
         double: bool,
     ) {
         use pecofence_core::script_output::{
-            RowAction, ScriptLine, TargetKind, click_allowed, parse,
+            RowAction, ScriptLine, TargetKind, click_allowed, parse_one,
         };
         // Both windows interpret exactly the owner's last published rows and send
         // one action to its running stream, including timer and completion commands.
         let clicked_window = fence;
         let fence = self.state.mirror_owner(fence).unwrap_or(fence);
-        let Some((Outcome::Done(text), at)) = self.script_runs.last.get(&fence).cloned() else {
+        let Some((Outcome::Done(text), at)) = self.script_runs.last.get(&fence) else {
             return;
         };
+        let at = *at;
         if index > 0
-            && clipboard_screen(&text)
+            && clipboard_screen(text)
             && self.script_runs.clipboard_window != Some(clicked_window)
         {
             return;
         }
-        let mut row = match parse(&text).into_iter().nth(index) {
+        let mut row = match text.lines().nth(index).map(parse_one) {
             Some(ScriptLine::Row(row)) => row,
             Some(ScriptLine::Cells(cells)) => match cells.into_iter().nth(cell) {
                 Some(row) => row,
@@ -1232,23 +1225,17 @@ impl App {
         if !row.clickable() || (dragging && !self.script_runs.streams.contains_key(&fence)) {
             return;
         }
-        let script = self
-            .state
-            .config
-            .scripts
-            .get(&fence)
-            .map(|s| self.script_file(&s.path));
-        // A plugin's rows start programs only when its installed plugin.json says so too.
-        let plugin_may_run = self
-            .state
-            .config
-            .scripts
-            .get(&fence)
-            .and_then(|s| super::plugins::plugin_id(&s.path))
-            .is_none_or(|id| self.plugin_may_run(id));
-        let dir = script
-            .as_deref()
-            .and_then(|s| s.parent().map(|d| d.to_path_buf()));
+        let kind = match &row.action {
+            Some(RowAction::Href(_)) => "href",
+            Some(RowAction::Open(_)) => "open",
+            Some(RowAction::Run { .. }) => "run",
+            Some(RowAction::Copy(_)) => "copy",
+            Some(RowAction::Script(_)) => "action",
+            None => "refresh",
+        };
+        let spec = self.state.config.scripts.get(&fence);
+        let script = spec.map(|s| self.script_file(&s.path));
+        let dir = script.as_deref().and_then(std::path::Path::parent);
         // What `href=` / `open=` name, as a path: a relative one is taken from the script's
         // folder.
         let opens = match &row.action {
@@ -1264,14 +1251,6 @@ impl App {
             }
             _ => None,
         };
-        let kind = match &row.action {
-            Some(RowAction::Href(_)) => "href",
-            Some(RowAction::Open(_)) => "open",
-            Some(RowAction::Run { .. }) => "run",
-            Some(RowAction::Copy(_)) => "copy",
-            Some(RowAction::Script(_)) => "action",
-            None => "refresh",
-        };
         if dragging {
             tracing::debug!(%fence, index, cell, ?fraction, "script slider dragged");
         } else {
@@ -1281,8 +1260,11 @@ impl App {
         // can be text from the network that reads as parameters. A cell of a row of cells and a
         // `dblaction=` are rows of their own here and go through the same check.
         if let Some(action) = &row.action {
-            let allows =
-                plugin_may_run && script.as_deref().is_some_and(crate::scripts::allows_run);
+            let allows = !matches!(action, RowAction::Copy(_) | RowAction::Script(_))
+                && script.as_deref().is_some_and(crate::scripts::allows_run)
+                && spec
+                    .and_then(|s| super::plugins::plugin_id(&s.path))
+                    .is_none_or(|id| self.plugin_may_run(id));
             let target = match &opens {
                 Some((target, path)) if !allows => crate::scripts::target_kind(target, path),
                 _ => TargetKind::Other,
@@ -1315,12 +1297,11 @@ impl App {
                 }
             }
             Some(RowAction::Run { program, args }) => {
-                match crate::scripts::run_program(&program, &args, dir.as_deref()) {
+                match crate::scripts::run_program(&program, &args, dir) {
                     Ok(mut child) if refresh => {
                         // The script runs again once the program has done its work.
                         refresh = false;
-                        let tx = self.script_runs.tx.clone();
-                        let control = self.control.hwnd().0 as isize;
+                        let send = self.script_sender();
                         let _ = std::thread::Builder::new()
                             .name("pecofence-script-run".into())
                             .spawn(move || {
@@ -1331,13 +1312,7 @@ impl App {
                                     }
                                     std::thread::sleep(std::time::Duration::from_millis(100));
                                 }
-                                let _ = tx.send(ScriptMsg::Refresh(fence));
-                                window::post_message(
-                                    HWND(control as *mut core::ffi::c_void),
-                                    crate::commands::WM_APP_SCRIPT_DONE,
-                                    0,
-                                    0,
-                                );
+                                send(ScriptMsg::Refresh(fence));
                             });
                     }
                     Ok(_) => {}
@@ -1366,9 +1341,12 @@ impl App {
                 }
             }
             Some(RowAction::Script(action)) => {
+                let flipped = row
+                    .todo
+                    .and_then(|_| pecofence_core::note::toggle(text, index));
                 if action == "page-clip" {
                     self.script_runs.clipboard_window = Some(clicked_window);
-                    if clipboard_screen(&text) {
+                    if clipboard_screen(text) {
                         self.push_tool_view(fence);
                     }
                 }
@@ -1378,9 +1356,7 @@ impl App {
                     _ => action,
                 };
                 // A to-do ticks at once; the script's next output has the final say.
-                if row.todo.is_some()
-                    && let Some(flipped) = pecofence_core::note::toggle(&text, index)
-                {
+                if let Some(flipped) = flipped {
                     self.script_runs
                         .last
                         .insert(fence, (Outcome::Done(flipped), at));

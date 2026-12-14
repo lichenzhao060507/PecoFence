@@ -73,15 +73,15 @@ def elapsed_text(seconds):
     return f'{mins} 分钟' if mins or not seconds else '不足 1 分钟'
 
 
-class Sources:
+class Sources(Watch):
     """One coherent revision for both task views. Clock ticks never wait on note I/O."""
     def __init__(self):
-        self.watch = Watch(ROOT)
-        self.lock = threading.RLock()
+        super().__init__(ROOT)
+        self.lock = threading.Lock()
         self.epoch = 0
 
     def refresh(self):
-        if self.watch.changed(now().date()):
+        if self.changed(now().date()):
             for read in (host.tasks, host.plan, host.rows, daily_note, deadlines, note, agenda_paths):
                 read.cache_clear()
             self.epoch += 1
@@ -94,6 +94,7 @@ class Pages(host.Panel):
         self.sources = sources or Sources()
         self.caption = self.remove_confirm = None
         self.epoch = -1
+        self.frames = {}
 
     def nav(self):
         return line(*(btn(label,'page-'+page,self.section==page,V if page=='home' else A)
@@ -103,19 +104,25 @@ class Pages(host.Panel):
         if self.kind=='clock':
             return self.render()
         # Publish navigation before waiting for an in-progress or invalidated scan.
-        if pending and not self.sources.lock.acquire(blocking=False):
+        if pending and self.sources.lock.locked():
             pending()
             pending = None
-        elif pending:
-            self.sources.lock.release()
         with self.sources.lock:
             self.sources.refresh()
+            self.revision = self.sources.version[1]
             if self.epoch != self.sources.epoch:
                 if pending:
                     pending()
                 self.epoch = self.sources.epoch
                 self.caption = None
-            return self.render()
+                self.frames.clear()
+            # Reuse only stable first pages, keeping their action map with the text.
+            if self.kind != 'focus' or self.page or self.last or time.time() < self.until:
+                return self.render()
+            if self.tab not in self.frames or not self.caption:
+                self.frames[self.tab] = self.render(), self.actions
+            text, self.actions = self.frames[self.tab]
+            return text
 
     def render(self):
         self.actions = {}
@@ -140,8 +147,9 @@ class Pages(host.Panel):
             if errors:
                 out.append(cell('部分来源读取失败','',O))
         elif self.section in ('stats','heat'):
-            self.clock()  # Continue advancing the timer and recording completed sessions.
-            out = self.stats() if self.section=='stats' else self.heat()
+            self.clock()  # Update timer and record any completed session.
+            log = getattr(self, 'sessions', None)
+            out = getattr(self,self.section)(get('sessions.json',[]) if log is None else log)
         else:
             out = self.dates()
         if time.time()<self.until and self.notice:
@@ -197,9 +205,9 @@ class Pages(host.Panel):
         return [line(cell(label,'',O,'width=99'),cell('文件 · '+esc(name),'',G,'fill=true'),
                      cell(date.isoformat(),'',S)) for date,name,label in rows]
 
-    def heat(self):
+    def heat(self,log):
         today = now().date()
-        days = list(insights.totals(get('sessions.json',[]),today,ZONE,28).items())
+        days = list(insights.totals(log,today,ZONE,28).items())
         colors = ('#818895','#96A5B4','#9DBDC6','#AAD7CE','#D6F5DE')
         count = sum(bool(secs) for _,(secs,_) in days)
         out = [cell(f'近 28 天   ·   专注 {count} 天   ·   '+elapsed_text(sum(x[0] for _,x in days)),'',A,'bold=true'),
@@ -214,9 +222,9 @@ class Pages(host.Panel):
             out.append(line(*cells))
         return out+['---',line(*(cell(t,'',c,'fill=true') for t,c in zip(('无','<30 分','30+ 分','60+ 分','120+ 分'),colors)))]
 
-    def stats(self):
+    def stats(self,log):
         today = now().date()
-        days = insights.totals(get('sessions.json',[]),today,ZONE)
+        days = insights.totals(log,today,ZONE)
         seconds = sum(v[0] for v in days.values())
         count = sum(v[1] for v in days.values())
         out = [line(cell('今天   '+elapsed_text(days[today][0]),'',A,'fill=true bold=true'),
@@ -298,7 +306,7 @@ class Pages(host.Panel):
             return
         if act=='refresh':
             with self.sources.lock:
-                self.sources.watch.version = None
+                self.sources.version = None
         super().handle(act)
 
 
@@ -313,7 +321,6 @@ def run():
         panel = Pages(kind,sources)
         previous = revision = None
         last, opened = 0, True
-        notice_until = 0
 
         def emit(text):
             with output:
@@ -327,7 +334,7 @@ def run():
 
         while True:
             active = kind=='clock' and revision and revision.get('start')
-            delay = 1 if active else 2 if notice_until else 25 if opened else 60
+            delay = 1 if active else 2 if panel.until else 25 if opened else 60
             try:
                 act = inbox.get(timeout=max(.05,min(1 if opened else 4,last+delay-time.monotonic())))
             except queue.Empty:
@@ -342,43 +349,43 @@ def run():
                 previous = None
             switch = act.startswith('page-') or act in ('plan','late','next')
             try:
-                rev = get('timer.json',{}) if kind=='clock' else get('revision.json',0)
-                if not act and revision==rev and time.monotonic()-last<delay-.01:
-                    continue
+                if not act and time.monotonic()-last < delay-.01:
+                    current = get('timer.json',host.timer_default()) if kind=='clock' else get('revision.json',0)
+                    if revision == current:
+                        continue
                 if act and act not in ('@attach','@open'):
                     try:
                         panel.handle(act)
                     except Exception:
                         with sources.lock:
-                            sources.watch.version = None
+                            sources.version = None
                         panel.tell('记录已变化或暂不可写，已重新读取')
                 out = panel.show(waiting if switch else None)
-                revision = rev
+                revision = panel.timer_state if kind=="clock" else panel.revision
             except Exception:
                 out = '暂时无法读取，请点击重试 | action=refresh'
             if out!=previous or switch:
                 emit(out)
                 previous = out
-            notice_until = panel.until if panel.until>time.time() else 0
+            if panel.until <= time.time():
+                panel.until = 0
             last = time.monotonic()
 
     try:
         for raw in sys.stdin:
             kind,sep,act=raw.rstrip('\r\n').partition('\t')
-            if kind not in PAGES or not sep:
-                continue
-            if kind not in queues:
-                queues[kind]=queue.SimpleQueue()
-                t=threading.Thread(target=worker,args=(kind,queues[kind]),daemon=True)
-                t.start()
-                threads.append(t)
-            queues[kind].put(act)
+            if sep and kind in PAGES:
+                if kind not in queues:
+                    queues[kind] = queue.SimpleQueue()
+                    threads.append(threading.Thread(target=worker,args=(kind,queues[kind]),daemon=True))
+                    threads[-1].start()
+                queues[kind].put(act)
     finally:
         for inbox in queues.values():
             inbox.put(None)
         for t in threads:
             t.join()
-        sources.watch.close()
+        sources.close()
 
 
 if __name__=='__main__':

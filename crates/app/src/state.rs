@@ -1568,10 +1568,10 @@ impl AppState {
             .into_iter()
             .filter(|&tab| tab != shown)
             .filter_map(|tab| self.fence(tab))
+            .filter(|f| !viewport_only(f))
             .flat_map(|f| {
                 let px = crate::layout::icon_px(f.view.layout, f.view.icon_size, dpi);
-                self.items_of(f)
-                    .into_iter()
+                self.unsorted_items_of(f)
                     .map(move |item| (&item.icon_key, px))
             })
             .collect()
@@ -2406,12 +2406,15 @@ impl AppState {
 
     /// Items of `fence` in display order (orphans hidden), as its window shows them.
     pub fn items_of(&self, fence: &Fence) -> Vec<&Item> {
-        self.sorted_members(fence, false)
+        self.sorted_members(fence, false, |_| true)
     }
 
     /// [`Self::items_of`] in no particular order, for callers that count or test the items:
     /// the order costs a sort of the whole fence.
-    pub fn unsorted_items_of<'s>(&'s self, fence: &Fence) -> impl Iterator<Item = &'s Item> {
+    pub fn unsorted_items_of<'s>(
+        &'s self,
+        fence: &Fence,
+    ) -> impl ExactSizeIterator<Item = &'s Item> {
         self.fence_members(fence, false)
             .into_iter()
             .map(|(_, it)| it)
@@ -2419,7 +2422,7 @@ impl AppState {
 
     /// [`Self::unsorted_held_items_of`] in display order.
     pub fn held_items_of(&self, fence: &Fence) -> Vec<&Item> {
-        self.sorted_members(fence, true)
+        self.sorted_members(fence, true, |_| true)
     }
 
     /// Whether `fence` keeps an order of its own for what it shows: its own icons do, each
@@ -2442,8 +2445,14 @@ impl AppState {
         }
     }
 
-    fn sorted_members(&self, fence: &Fence, held: bool) -> Vec<&Item> {
+    pub(crate) fn sorted_members(
+        &self,
+        fence: &Fence,
+        held: bool,
+        keep: impl Fn(&Item) -> bool,
+    ) -> Vec<&Item> {
         let mut items = self.fence_members(fence, held);
+        items.retain(|(_, it)| keep(it));
         if matches!(
             fence.smart.as_ref().and_then(|s| s.template.as_deref()),
             Some("recentFiles" | "recentPapers")
@@ -2468,18 +2477,12 @@ impl AppState {
                 )
             }),
             SortMode::Name => items.sort_by_cached_key(|(_, it)| NaturalKey::of(&it.display_name)),
-            SortMode::Type => items.sort_by(|a, b| {
-                let ka = (
-                    !a.1.is_folder,
-                    ext_of_key(&a.1.key),
-                    a.1.display_name.to_lowercase(),
-                );
-                let kb = (
-                    !b.1.is_folder,
-                    ext_of_key(&b.1.key),
-                    b.1.display_name.to_lowercase(),
-                );
-                ka.cmp(&kb)
+            SortMode::Type => items.sort_by_cached_key(|(_, it)| {
+                (
+                    !it.is_folder,
+                    ext_of_key(&it.key),
+                    it.display_name.to_lowercase(),
+                )
             }),
             SortMode::Date => items.sort_by_key(|(_, it)| std::cmp::Reverse(it.mtime)),
             SortMode::Size => items.sort_by(|a, b| {
@@ -4248,6 +4251,13 @@ pub struct DeletedFence {
     rules: Vec<(usize, pecofence_core::rules::Rule)>,
     note: Option<String>,
     script: Option<pecofence_core::ScriptSpec>,
+}
+
+pub(crate) fn viewport_only(f: &Fence) -> bool {
+    matches!(
+        f.smart.as_ref().and_then(|s| s.template.as_deref()),
+        Some("papers" | "recentPapers" | "allDrives")
+    )
 }
 
 fn ext_of_key(key: &ItemKey) -> String {

@@ -38,10 +38,45 @@ fn title(raw: &str) -> String {
     }
     text.trim().to_owned()
 }
+fn paper_mode(f: &Fence, options: &pecofence_core::workbench::Workbench) -> (bool, bool) {
+    let template = f.smart.as_ref().and_then(|s| s.template.as_deref());
+    (
+        matches!(template, Some("papers" | "recentPapers")),
+        template == Some("papers") && options.group_sources,
+    )
+}
 impl Library {
     pub(super) fn pinned(&self, path: &str) -> bool {
         !self.extra.pins.is_empty() && self.extra.pins.contains(&key(path))
     }
+    pub(in crate::app) fn visible_count<'a>(
+        &self,
+        items: impl Iterator<Item = &'a Item>,
+        f: &Fence,
+        options: &pecofence_core::workbench::Workbench,
+    ) -> usize {
+        let (papers, group) = paper_mode(f, options);
+        if group {
+            let mut seen = HashSet::new();
+            return items
+                .filter(|it| {
+                    let folder = studies::source(it.path().unwrap_or(""));
+                    !self.collapsed.contains(&folder) || seen.insert(folder)
+                })
+                .count();
+        }
+        if papers && options.fold_papers {
+            let mut seen = HashSet::new();
+            return items
+                .filter(|it| {
+                    let k = paper_key(it);
+                    self.unfolded.contains(&k) || seen.insert(k)
+                })
+                .count();
+        }
+        items.count()
+    }
+
     pub(in crate::app) fn displays<'a>(
         &self,
         mut items: Vec<&'a Item>,
@@ -49,8 +84,7 @@ impl Library {
         options: &pecofence_core::workbench::Workbench,
     ) -> Vec<(&'a Item, Option<String>, Option<String>)> {
         let template = f.smart.as_ref().and_then(|s| s.template.as_deref());
-        let papers = matches!(template, Some("papers" | "recentPapers"));
-        let group = template == Some("papers") && options.group_sources;
+        let (papers, group) = paper_mode(f, options);
         let mut totals = HashMap::new();
         if group {
             for it in &items {
@@ -75,23 +109,20 @@ impl Library {
                 *counts.entry(paper_key(it)).or_insert(0usize) += 1;
             }
         }
-        let mut seen = HashSet::new();
-        let mut started = HashSet::new();
+        let extra = &self.extra;
+        let metadata =
+            !extra.pins.is_empty() || !extra.notes.is_empty() || !extra.deadlines.is_empty();
+        if !metadata && !papers && !tags {
+            return items.into_iter().map(|it| (it, None, None)).collect();
+        }
         items
             .into_iter()
             .filter_map(|it| {
                 let p = it.path().unwrap_or("");
-                let pin = self.pinned(p);
-                let memo = if self.extra.notes.is_empty() {
-                    None
-                } else {
-                    self.extra.notes.get(&key(p))
-                };
-                let due = if self.extra.deadlines.is_empty() {
-                    None
-                } else {
-                    self.extra.deadlines.get(&key(p))
-                };
+                let path_key = metadata.then(|| key(p));
+                let pin = path_key.as_ref().is_some_and(|k| extra.pins.contains(k));
+                let memo = path_key.as_ref().and_then(|k| extra.notes.get(k));
+                let due = path_key.as_ref().and_then(|k| extra.deadlines.get(k));
                 if !papers && !tags && !pin && memo.is_none() && due.is_none() {
                     return Some((it, None, None));
                 }
@@ -99,18 +130,16 @@ impl Library {
                 let mut detail = String::new();
                 if group {
                     let folder = studies::source(p);
-                    let first = started.insert(folder.clone());
                     let closed = self.collapsed.contains(&folder);
-                    if closed && !first {
-                        return None;
-                    }
-                    if first {
+                    if let Some(count) = totals.remove(&folder) {
                         text.push_str(&format!(
                             "{} {} · {}  ",
                             if closed { "▸" } else { "▾" },
                             studies::source_name(&folder),
-                            totals[&folder]
+                            count
                         ));
+                    } else if closed {
+                        return None;
                     } else {
                         text.push('　');
                     }
@@ -128,16 +157,16 @@ impl Library {
                         text.push_str("  ");
                     }
                 }
-                if papers {
+                if !counts.is_empty() {
                     let k = paper_key(it);
-                    if let Some(&n) = counts.get(&k)
-                        && n > 1
-                    {
+                    let n = counts.get_mut(&k)?;
+                    if *n == 0 {
+                        return None;
+                    }
+                    if *n > 1 {
                         if !self.unfolded.contains(&k) {
-                            if !seen.insert(k) {
-                                return None;
-                            }
                             text.push_str(&format!("×{n}  "));
+                            *n = 0;
                             detail.push_str("同名同大小候选，右键展开各路径\n");
                         } else if let Some(folder) = Path::new(p).parent() {
                             let short = folder
@@ -149,6 +178,8 @@ impl Library {
                             text.push_str(&format!("〔{}〕 ", short.join(" / ")));
                         }
                     }
+                }
+                if papers {
                     detail.push_str(p);
                 }
                 if let Some(note) = memo {
@@ -157,14 +188,12 @@ impl Library {
                     }
                     detail.push_str(&format!("备注 · {note}"));
                     let preview = note.chars().take(12).collect::<String>();
-                    text.push_str(&format!(
-                        "〔{preview}{}〕 ",
-                        if note.len() > preview.len() {
-                            "…"
-                        } else {
-                            ""
-                        }
-                    ));
+                    let suffix = if note.len() > preview.len() {
+                        "…"
+                    } else {
+                        ""
+                    };
+                    text.push_str(&format!("〔{preview}{suffix}〕 "));
                 }
                 if papers && options.short_titles {
                     text.push_str(&title(
@@ -179,18 +208,6 @@ impl Library {
                 Some((it, Some(text), (!detail.is_empty()).then_some(detail)))
             })
             .collect()
-    }
-}
-impl App {
-    pub(super) fn is_paper_view(&self, fence: FenceId) -> bool {
-        let active = self.state.active_tab_of(self.state.host_of(fence));
-        !self.state.config.settings.workbench.group_sources
-            && self.state.config.settings.workbench.fold_papers
-            && self
-                .state
-                .smart_spec(active)
-                .and_then(|s| s.template.as_deref())
-                == Some("papers")
     }
 }
 #[test]
@@ -249,6 +266,10 @@ fn workspace_fold_and_pin() {
     let opts = Default::default();
     let flat = lib.displays(vec![&a, &b, &c], &fence, &opts);
     assert_eq!(flat.len(), 2);
+    assert_eq!(
+        lib.visible_count([&a, &b, &c].into_iter(), &fence, &opts),
+        flat.len()
+    );
     assert_eq!(flat[0].0.id, b.id);
     assert!(flat[0].1.as_ref().unwrap().contains("×2"));
     let mut grouped = opts.clone();
@@ -262,11 +283,19 @@ fn workspace_fold_and_pin() {
         lib.displays(vec![&a, &b, &c, &d], &fence, &grouped).len(),
         3
     );
+    assert_eq!(
+        lib.visible_count([&a, &b, &c, &d].into_iter(), &fence, &grouped),
+        3
+    );
     lib.extra
         .notes
         .insert(key(d.path().unwrap()), "HELLO 复核".into());
     assert!(lib.note_matches(&d, "hello"));
     assert!(!lib.note_matches(&b, "复核"));
     lib.unfolded.insert(paper_key(&a));
+    assert_eq!(
+        lib.visible_count([&a, &b, &c].into_iter(), &fence, &opts),
+        3
+    );
     assert_eq!(lib.displays(vec![&a, &b, &c], &fence, &opts).len(), 3);
 }

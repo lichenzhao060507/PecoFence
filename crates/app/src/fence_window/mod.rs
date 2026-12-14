@@ -665,6 +665,18 @@ impl ItemView {
         }
     }
 
+    fn release_visuals(&mut self) {
+        self.icon = None;
+        self.icon_px = 0;
+        self.icon_waited = false;
+        self.icon_stand_in = None;
+        self.icon_fade = None;
+        self.label = None;
+        self.date_label = None;
+        self.type_label = None;
+        self.size_label = None;
+    }
+
     /// The icon for `px` is still to come: none yet, or only one of another size.
     fn wants_icon(&self, px: u32) -> bool {
         (self.icon.is_none() || self.icon_px != px) && !self.icon_failed

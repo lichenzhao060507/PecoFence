@@ -120,7 +120,8 @@ pub fn parse(output: &str) -> Vec<ScriptLine> {
     output.lines().map(parse_one).collect()
 }
 
-fn parse_one(line: &str) -> ScriptLine {
+/// Parse a single output line without materializing the rest of the page.
+pub fn parse_one(line: &str) -> ScriptLine {
     if line.trim() == "---" {
         return ScriptLine::Separator;
     }
