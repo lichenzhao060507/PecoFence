@@ -2725,6 +2725,8 @@ impl App {
                 title_on_hover: std::cell::Cell::new(state.config.settings.roll_up.title_on_hover),
                 title_align: std::cell::Cell::new(state.config.settings.title_align),
                 tab_bar: std::cell::Cell::new(state.config.settings.tab_bar),
+                smart_opacity: std::cell::Cell::new(state.config.settings.workbench.smart_opacity),
+                quiet_header: std::cell::Cell::new(state.config.settings.workbench.quiet_header),
                 header_activity: std::cell::Cell::new(
                     state.config.settings.workbench.header_activity,
                 ),

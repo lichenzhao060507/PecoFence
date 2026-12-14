@@ -49,7 +49,16 @@ impl Library {
         options: &pecofence_core::workbench::Workbench,
     ) -> Vec<(&'a Item, Option<String>, Option<String>)> {
         let template = f.smart.as_ref().and_then(|s| s.template.as_deref());
-        let papers = template == Some("papers");
+        let papers = matches!(template, Some("papers" | "recentPapers"));
+        let group = template == Some("papers") && options.group_sources;
+        let mut totals = HashMap::new();
+        if group {
+            for it in &items {
+                *totals
+                    .entry(studies::source(it.path().unwrap_or("")))
+                    .or_insert(0usize) += 1;
+            }
+        }
         let tags = template == Some("tagged");
         if !self.extra.pins.is_empty() || tags {
             items.sort_by_cached_key(|it| {
@@ -57,13 +66,17 @@ impl Library {
                 (!self.pinned(p), if tags { self.tag(p) } else { 0 })
             });
         }
+        if group {
+            items.sort_by_cached_key(|it| studies::source(it.path().unwrap_or("")));
+        }
         let mut counts = HashMap::new();
-        if papers && options.fold_papers {
+        if papers && options.fold_papers && !group {
             for it in &items {
                 *counts.entry(paper_key(it)).or_insert(0usize) += 1;
             }
         }
         let mut seen = HashSet::new();
+        let mut started = HashSet::new();
         items
             .into_iter()
             .filter_map(|it| {
@@ -74,21 +87,46 @@ impl Library {
                 } else {
                     self.extra.notes.get(&key(p))
                 };
-                if !papers && !tags && !pin && memo.is_none() {
+                let due = if self.extra.deadlines.is_empty() {
+                    None
+                } else {
+                    self.extra.deadlines.get(&key(p))
+                };
+                if !papers && !tags && !pin && memo.is_none() && due.is_none() {
                     return Some((it, None, None));
                 }
                 let mut text = String::new();
                 let mut detail = String::new();
+                if group {
+                    let folder = studies::source(p);
+                    let first = started.insert(folder.clone());
+                    let closed = self.collapsed.contains(&folder);
+                    if closed && !first {
+                        return None;
+                    }
+                    if first {
+                        text.push_str(&format!(
+                            "{} {} · {}  ",
+                            if closed { "▸" } else { "▾" },
+                            studies::source_name(&folder),
+                            totals[&folder]
+                        ));
+                    } else {
+                        text.push_str("　");
+                    }
+                }
+                if let Some(date) = due {
+                    text.push_str(&format!("〔{date}〕 "));
+                }
                 if pin {
                     text.push_str("↑ ");
                 }
                 if tags {
-                    text.push_str(match self.tag(p) {
-                        1 => "待处理  ",
-                        2 => "进行中  ",
-                        3 => "已完成  ",
-                        _ => "",
-                    });
+                    if let Some(name) = options.tag_names.get(self.tag(p).wrapping_sub(1) as usize)
+                    {
+                        text.push_str(name);
+                        text.push_str("  ");
+                    }
                 }
                 if papers {
                     let k = paper_key(it);
@@ -146,7 +184,8 @@ impl Library {
 impl App {
     pub(super) fn is_paper_view(&self, fence: FenceId) -> bool {
         let active = self.state.active_tab_of(self.state.host_of(fence));
-        self.state.config.settings.workbench.fold_papers
+        !self.state.config.settings.workbench.group_sources
+            && self.state.config.settings.workbench.fold_papers
             && self
                 .state
                 .smart_spec(active)
@@ -212,6 +251,22 @@ fn workspace_fold_and_pin() {
     assert_eq!(flat.len(), 2);
     assert_eq!(flat[0].0.id, b.id);
     assert!(flat[0].1.as_ref().unwrap().contains("×2"));
+    let mut grouped = opts.clone();
+    grouped.group_sources = true;
+    let d = item(r"D:\One\PDF\Other.pdf", 20);
+    let grouped_items = lib.displays(vec![&a, &b, &c, &d], &fence, &grouped);
+    assert_eq!(grouped_items.len(), 4);
+    assert!(grouped_items[0].1.as_ref().unwrap().contains("One · 2"));
+    lib.collapsed.insert(studies::source(a.path().unwrap()));
+    assert_eq!(
+        lib.displays(vec![&a, &b, &c, &d], &fence, &grouped).len(),
+        3
+    );
+    lib.extra
+        .notes
+        .insert(key(d.path().unwrap()), "HELLO 复核".into());
+    assert!(lib.note_matches(&d, "hello"));
+    assert!(!lib.note_matches(&b, "复核"));
     lib.unfolded.insert(paper_key(&a));
     assert_eq!(lib.displays(vec![&a, &b, &c], &fence, &opts).len(), 3);
 }

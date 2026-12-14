@@ -1,3 +1,24 @@
+<h1>PecoFence · 个人工作台</h1>
+
+把常用应用、下载、日程和文献放进三列可收起的分区。鼠标移到标题上展开，相关目录用标签切换。日常使用时保留完整桌面，进入专注场景后只显示番茄钟和任务焦点。
+
+**[定制源码](https://github.com/lichenzhao060507/PecoFence/tree/widget-wenkai-v0.5.6) · [工作台配置指南](https://github.com/lichenzhao060507/PecoFence/blob/widget-wenkai-v0.5.6/docs/WORKSPACE.md) · [Windows 构建与测试](https://github.com/lichenzhao060507/PecoFence/actions/workflows/workbench.yml)**
+
+| 想做什么 | 从哪里开始 |
+| --- | --- |
+| 切换工作环境 | 右键托盘图标 → 桌面场景。可选日常、科研、上课、竞赛、专注、演示。演示仅隐藏 PecoFence 分区。 |
+| 找回刚读过的论文 | 在「最近文献」按来源目录浏览，右键打开同名 PDF 或 Markdown。切到「最近阅读」回看打开记录。 |
+| 记下文件的下一步 | 右键设置置顶、收藏、颜色标签、备注和到期日。搜索备注关键词也可以找到文件。 |
+| 安排今天 | 在日程里切换时间轴、近期截止、倒计时。在番茄钟里看七天统计和 28 天热力图。 |
+| 整理磁盘 | 用「待整理」和「大文件」定位候选文件，结合磁盘空间组件查看剩余容量。删除前请核对原件。 |
+| 改配置之前留一份副本 | 便携版的「设置 → 工作台」可备份程序、配置、脚本和本机记录，恢复前会再保存一次当前版本。 |
+
+**使用范围**　定制代码基于 v0.5.6，维护在 `widget-wenkai-v0.5.6` 分支。`main` 保留上游代码，以下上游下载链接提供官方版本。构建定制版前请切换分支。三列布局是本机配置，日程、计时、剪贴板页面依赖个人 DeskPlan 宿主。仓库提供扩展模块，不包含个人任务库、使用记录或桌面配置。备份需 Python 3.11+ 和随程序部署的维护脚本。
+
+---
+
+<h2>上游 PecoFence 项目说明</h2>
+
 https://github.com/user-attachments/assets/c827f059-cfd7-4f6a-bed3-8b00411a7220
 
 <p align="center">

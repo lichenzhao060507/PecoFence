@@ -1107,6 +1107,7 @@ impl App {
             return;
         };
         match v.get("type").and_then(|t| t.as_str()) {
+            Some("maintenance") => self.maintenance(v["restore"].as_bool() == Some(true)),
             Some("finishMemo") => self.finish_memo(&v),
             Some("clearWorkbenchRecent") => self.clear_recent(),
             Some("ready") => {
@@ -1781,6 +1782,14 @@ impl App {
             .behavior
             .header_activity
             .set(new.workbench.header_activity);
+        self.ctx
+            .behavior
+            .smart_opacity
+            .set(new.workbench.smart_opacity);
+        self.ctx
+            .behavior
+            .quiet_header
+            .set(new.workbench.quiet_header);
         self.ctx.behavior.label_color.set(new.label_color);
         self.ctx.behavior.zoom_enabled.set(new.zoom.enabled);
         // Switched off: a fence that is zoomed now goes back.
@@ -1906,6 +1915,9 @@ impl App {
         self.state.config.settings = new;
         if workbench_changed {
             let prefs = self.state.config.settings.workbench.clone();
+            if prefs.scene != old.workbench.scene {
+                self.change_scene(&prefs.scene);
+            }
             self.ensure_smart_watchers();
             let changed: Vec<_> = self
                 .state

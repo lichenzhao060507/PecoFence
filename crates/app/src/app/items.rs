@@ -307,9 +307,9 @@ impl App {
         let kept: Vec<_> = items
             .into_iter()
             .filter(|it| {
-                filter
-                    .as_deref()
-                    .is_none_or(|q| filter::filter_keeps(it, q))
+                filter.as_deref().is_none_or(|q| {
+                    filter::filter_keeps(it, q) || self.workbench.note_matches(it, q)
+                })
             })
             .collect();
         let matched = started.elapsed();
@@ -334,7 +334,12 @@ impl App {
                 view.caption = caption;
                 view.detail = detail;
                 if self.state.config.settings.workbench.tags {
-                    view.tag = self.workbench.tag(it.path().unwrap_or(""));
+                    view.tag = self
+                        .state
+                        .config
+                        .settings
+                        .workbench
+                        .color(self.workbench.tag(it.path().unwrap_or("")));
                 }
                 view
             })
@@ -2615,6 +2620,7 @@ impl App {
                 "launch: ended; the pointer over the fences is the plain arrow again when none is under way"
             );
             window::refresh_cursor();
+            self.after_study_launch(&path, error.is_none() && decide_again.is_none());
             match (error, item, decide_again) {
                 // A downloaded shortcut: opened as `launch` opens one it can read.
                 (_, Some((item, from)), Some(inside)) => {

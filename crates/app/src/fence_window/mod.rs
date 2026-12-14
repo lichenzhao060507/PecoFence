@@ -211,6 +211,8 @@ pub struct Behavior {
     /// Tabs in the title row or in a column on the left (`tabBar`).
     pub tab_bar: std::cell::Cell<pecofence_core::TabBar>,
     /// Item names in the backdrop's ink or always white / black (`labelColor`).
+    pub smart_opacity: std::cell::Cell<bool>,
+    pub quiet_header: std::cell::Cell<bool>,
     pub header_activity: std::cell::Cell<bool>,
     pub label_color: std::cell::Cell<pecofence_core::LabelColor>,
     /// Scrollbar drawn only while hovered / shortly after scrolling.
@@ -597,7 +599,7 @@ impl BackdropSets {
 /// One item as shown in a fence.
 #[derive(Clone, Debug)]
 pub struct ItemView {
-    pub tag: u8,
+    pub tag: Option<[u8; 3]>,
     pub caption: Option<String>,
     pub detail: Option<String>,
     pub id: ItemId,
@@ -720,7 +722,7 @@ impl ItemView {
             name,
             is_folder,
             icon_key,
-            tag: 0,
+            tag: None,
             caption: None,
             detail: None,
             icon_only,

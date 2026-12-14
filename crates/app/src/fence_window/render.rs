@@ -361,7 +361,17 @@ impl FenceViewState {
     /// Opacity multiplier the plate is drawn with. A fully transparent fence draws the
     /// default plate while it shows it (its alpha comes from `plate_reveal`).
     pub(super) fn material_opacity(&self) -> f32 {
-        let opacity = if self.is_clear() { 1.0 } else { self.opacity };
+        let opacity = if self.is_clear() {
+            1.0
+        } else if self.behavior.smart_opacity.get() {
+            if self.roll_target() && !self.peeking {
+                self.opacity * 0.90
+            } else {
+                (self.opacity * 1.12).min(1.6)
+            }
+        } else {
+            self.opacity
+        };
         if self.behavior.floating.get() && self.theme.liquid_glass {
             opacity.max(1.0)
         } else if opacity <= 1.0 && self.over_unreadable_wallpaper() {
@@ -1021,6 +1031,7 @@ impl FenceViewState {
         }
         let inside = self.press_inside;
         TitleState {
+            quiet_header: self.behavior.quiet_header.get(),
             title: f.value(&ChromeKey::Title, now) * shown,
             hover: f.value(&ChromeKey::Hover, now) * shown,
             up_hover: f.value(&ChromeKey::Up, now),
@@ -3022,7 +3033,7 @@ impl FenceViewState {
             .leaving
             .iter()
             .map(|l| ItemCell {
-                tag: 0,
+                tag: None,
                 x: l.x,
                 y: l.y - scroll,
                 w: l.w,
@@ -3479,7 +3490,7 @@ impl FenceViewState {
             .leaving
             .iter()
             .map(|l| RowCell {
-                tag: 0,
+                tag: None,
                 y: l.y - scroll + metrics.header_h,
                 h: l.h,
                 icon_key: &l.icon_key,

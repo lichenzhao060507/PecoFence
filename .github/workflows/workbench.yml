@@ -1,0 +1,36 @@
+name: Workbench Windows
+on:
+  push:
+    branches: [widget-wenkai-v0.5.6]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 55
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test widget helpers and isolated backup restore
+        run: python -B extras/workbench/test_workbench.py
+      - name: Test core preferences and layouts
+        run: cargo test --locked --release -p pecofence-core --lib workspace_
+      - name: Test file views and tracking
+        run: cargo test --locked --release -p pecofence --bin pecofence workspace_ -- --test-threads=1
+      - name: Compile desktop and helpers
+        run: cargo build --locked --release -p pecofence -p pecofence-shell -p pecofence-watchdog
+      - name: Compile CLI
+        run: cargo build --locked --release -p pecofence-cli
+      - name: Check settings schema
+        shell: pwsh
+        run: |
+          $current = & target/release/pecofence-cli.exe describe --schema Config --compact
+          if ($LASTEXITCODE -or $current.Trim() -cne (Get-Content site/schema/config.json -Raw).Trim()) {throw "Schema mismatch"}

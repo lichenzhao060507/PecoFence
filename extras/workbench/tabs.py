@@ -8,13 +8,14 @@ import subprocess
 import sys
 import time
 import panel as host
+import insights
 from panel import A, B, G, O, S, V, btn, cell, esc, line
 from store import ROOT, ZONE, fields, get, lock, now, put, safe, when, changed
 
 HERE = Path(__file__).resolve().parent
 PAGES = {
-    'today': [('home','今天'), ('due','近期截止'), ('count','倒计时')],
-    'clock': [('home','计时'), ('stats','专注统计')],
+    'today': [('home','今天'), ('timeline','时间轴'), ('due','近期截止'), ('count','倒计时')],
+    'clock': [('home','计时'), ('stats','专注统计'), ('heat','热力图')],
     'focus': [('home','任务焦点'), ('clip','剪贴板历史')]
 }
 
@@ -66,19 +67,7 @@ def elapsed_text(seconds):
 
 
 def totals(log, day):
-    days = {day-dt.timedelta(days=i):[0,0] for i in range(6,-1,-1)}
-    for rec in log:
-        try:
-            if rec['mode'] not in ('focus','watch'):
-                continue
-            end = dt.datetime.fromisoformat(rec['ended'])
-            date = end.astimezone(ZONE).date() if end.tzinfo else end.date()
-            if date in days:
-                days[date][0] += max(0,int(rec['seconds']))
-                days[date][1] += int(rec['mode']=='focus' and bool(rec['completed']))
-        except (ValueError,TypeError,KeyError):
-            continue
-    return days
+    return insights.totals(log, day, ZONE)
 
 
 def clipboard(op, item=''):
@@ -104,9 +93,27 @@ class Pages(host.Panel):
             self.section = 'home'
         if self.section=='home':
             out = getattr(self,self.kind)()
-        elif self.section=='stats':
+            if self.kind=='today':
+                out = self.file_dates(0)[:4]+out
+        elif self.section=='timeline':
+            current = now()
+            rows,errors,_ = host.rows(ROOT,current.date())
+            events = insights.timeline(rows,current)
+            out = [line(cell('今日定时事项   ·   '+str(len(events)-1)+' 项','',B,'fill=true bold=true'),btn('刷新','refresh'))]
+            for _,stamp,title,path,status in events:
+                if path is None:
+                    out.append(cell('━━  '+stamp+'  现在  ━━','',A,'bold=true'))
+                else:
+                    out.append(line(cell(esc(stamp),'',B,'width=125'),
+                                    cell(esc(title),self.key('open',path),S if status=='已过' else G,'fill=true'),
+                                    cell(status,'',O if status=='进行中' else A)))
+            if len(events)==1:
+                out.append(cell('今天没有标明时间的安排。全天事项在「今天」。','',S))
+            if errors:
+                out.append(cell('部分来源读取失败','',O))
+        elif self.section in ('stats','heat'):
             self.clock()  # Continue advancing the timer and recording completed sessions.
-            out = self.stats()
+            out = self.stats() if self.section=='stats' else self.heat()
         elif self.section=='clip':
             out = self.clips()
         else:
@@ -115,6 +122,29 @@ class Pages(host.Panel):
         if time.time()<self.until and self.notice:
             out.insert(0,cell(self.notice,'',O,'bold=true'))
         return '\n'.join([nav,' | pane='+self.section+' hidden=true','---']+out[:287])
+
+    def file_dates(self,ahead):
+        rows = insights.reminders(HERE.parents[1]/'workbench-local.json',now().date(),ahead)
+        return [line(cell(label,'',O,'width=99'),cell('文件 · '+esc(name),'',G,'fill=true'),
+                     cell(date.isoformat(),'',S)) for date,name,label in rows]
+
+    def heat(self):
+        today = now().date()
+        days = list(insights.totals(get('sessions.json',[]),today,ZONE,28).items())
+        colors = ('#818895','#96A5B4','#9DBDC6','#AAD7CE','#D6F5DE')
+        count = sum(bool(secs) for _,(secs,_) in days)
+        out = [cell(f'近 28 天   ·   专注 {count} 天   ·   '+elapsed_text(sum(x[0] for _,x in days)),'',A,'bold=true'),
+               line(*(cell('周'+'一二三四五六日'[d.weekday()],'',S,'fill=true') for d,_ in days[:7]))]
+        for i in range(0,28,7):
+            cells = []
+            for day,(secs,n) in days[i:i+7]:
+                color = colors[insights.intensity(secs)]
+                label = '今' if day==today else day.strftime('%d')
+                tip = f'{day.isoformat()}  {elapsed_text(secs)}  {n} 个番茄'
+                cells.append(cell(('■ ' if secs else '· ')+label,'',color,f'fill=true bold=true tooltip="{tip}"'))
+            out.append(line(*cells))
+        return out+['---',line(*(cell(t,'',c,'fill=true') for t,c in zip(('无','<30 分','30+ 分','60+ 分','120+ 分'),colors))),
+                    cell('按结束日统计，悬停查看时长。','',S)]
 
     def stats(self):
         today = now().date()
@@ -138,9 +168,11 @@ class Pages(host.Panel):
         dates, bad = deadlines(today)
         out = []
         if self.section=='due':
+            files=self.file_dates(6)
             end=today+dt.timedelta(days=6)
             dates=[x for x in dates if x[0]<=end]
-            out.append(line(cell(f'含今天 7 天内   ·   {len(dates)} 项','',B,'fill=true bold=true'),btn('刷新','refresh')))
+            out.append(line(cell(f'7 天内任务 {len(dates)}   ·   文件含逾期 {len(files)}','',B,'fill=true bold=true'),btn('刷新','refresh')))
+            out.extend(files)
         else:
             custom=get('countdowns.json',[])
             for rec in custom:
@@ -165,7 +197,7 @@ class Pages(host.Panel):
             out.append(line(*cells))
         if bad:
             out.append(cell(f'{bad} 个来源暂不可用','',O))
-        out+=['---',cell('仅读取任务到期日与当前规划的截止日。点击标题打开来源。','',S)]
+        out+=['---',cell('点击任务打开来源。文件日期可在右键备注中修改。','',S)]
         return out
 
     def load_clips(self,op):

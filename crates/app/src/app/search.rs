@@ -167,6 +167,11 @@ impl App {
                     for it in self.state.items_of(fence) {
                         let Some((score, marks)) =
                             super::peek::search_match(&it.display_name, it.key.as_path(), query)
+                                .or_else(|| {
+                                    self.workbench
+                                        .note_matches(it, query)
+                                        .then_some((1, vec![]))
+                                })
                         else {
                             continue;
                         };

@@ -197,7 +197,7 @@ pub struct ItemCell<'a> {
     pub y: f32,
     pub w: f32,
     pub h: f32,
-    pub tag: u8,
+    pub tag: Option<[u8; 3]>,
     pub icon_key: &'a str,
     pub icon: Option<&'a Image>,
     pub label: &'a str,
@@ -251,7 +251,7 @@ pub struct RowColumns {
 pub struct RowCell<'a> {
     pub y: f32,
     pub h: f32,
-    pub tag: u8,
+    pub tag: Option<[u8; 3]>,
     pub icon_key: &'a str,
     pub icon: Option<&'a Image>,
     pub name: &'a str,
@@ -475,6 +475,7 @@ pub const LOCK_GLYPH: &str = "\u{E72E}";
 /// client tweens plus the instant pressed flags (WinUI swaps pressed brushes at KeyTime 0).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TitleState {
+    pub quiet_header: bool,
     /// Title-row reveal ("title on hover"): 0 leaves only glass and rim.
     pub title: f32,
     /// The title row is hovered: full-row pill (single-title fences) and the chevron reveal.
@@ -4099,7 +4100,12 @@ impl FenceChrome {
             );
         }
 
-        if deco.copy_path {
+        if deco.copy_path
+            && (!state.quiet_header
+                || state.hover > 0.0
+                || state.copy_hover > 0.0
+                || state.copy_pressed)
+        {
             let rect = deco.copy_box(width, title_h);
             let hover = state.copy_hover;
             if state.copy_pressed || hover > 0.0 {
@@ -5285,18 +5291,13 @@ const PLUGIN_BLUR_DIP: f32 = 4.0;
 /// A plugin's colour (a name or `#rrggbb`) in the shade for `theme`'s plate.
 fn draw_file_tag(
     session: &DrawingSession<'_>,
-    tag: u8,
+    tag: Option<[u8; 3]>,
     x: f32,
     y: f32,
     size: f32,
     alpha: f32,
 ) -> Result<()> {
-    let (r, g, b) = match tag {
-        1 => (231, 191, 125),
-        2 => (137, 184, 226),
-        3 => (133, 199, 167),
-        _ => return Ok(()),
-    };
+    let Some([r, g, b]) = tag else { return Ok(()) };
     let radius = (size * 0.18).clamp(3., 6.);
     let center = Vector2::new(x + size - radius, y + radius);
     let opacity = (255. * alpha.clamp(0., 1.)) as u8;

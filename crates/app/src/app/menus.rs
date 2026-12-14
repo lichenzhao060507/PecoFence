@@ -487,6 +487,16 @@ impl App {
             .as_ref()
             .is_some_and(|a| a.fences_hidden());
         let menu = PopupMenu::new();
+        let scenes = PopupMenu::new();
+        for (i, (value, label)) in workbench::SCENES.iter().enumerate() {
+            scenes.item(
+                6100 + i as u32,
+                label,
+                self.state.config.settings.workbench.scene == *value,
+                false,
+            );
+        }
+        menu.submenu("桌面场景", scenes).separator();
         // A newer version stays offered at the top until it is installed.
         if let Some(version) = self.update_offered() {
             // While its setup downloads the item says so and takes no click.
@@ -645,6 +655,12 @@ impl App {
         menu.windows_11_look();
         let cmd = self.track_menu("tray", || menu.show(owner, x, y));
         match cmd {
+            6100..=6105 => {
+                let mut settings = self.state.config.settings.clone();
+                settings.workbench.scene = workbench::SCENES[(cmd - 6100) as usize].0.into();
+                self.apply_settings(settings, "tray menu");
+                self.push_settings_state();
+            }
             CMD_TOGGLE_FENCES => self.toggle_all_fences("tray menu"),
             CMD_WINDOWS_DESKTOP => self.set_windows_desktop(!self.windows_desktop, "tray menu"),
             CMD_PEEK => self.queue.push(Command::TogglePeek),
@@ -756,7 +772,7 @@ impl App {
             self.shell_host.borrow_mut().menu_closed(part.id);
         }
         match cmd {
-            workbench::FAVORITE..=workbench::FOLD => self.library_action(cmd, &items),
+            workbench::FAVORITE..=workbench::GROUP => self.library_action(cmd, &items),
             CMD_ITEM_OPEN if !self.confirm_many_opens(fence, items.len()) => {}
             CMD_ITEM_OPEN => {
                 // Several folders cannot all open inside the fence: Explorer gets each.

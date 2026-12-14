@@ -1489,6 +1489,13 @@ impl App {
         };
         let empty = Some(match source {
             SmartSource::Folder
+                if spec.template.as_deref() == Some("recentPapers")
+                    && self.state.config.settings.workbench.recent
+                    && self.state.config.settings.workbench.papers =>
+            {
+                "从文献分区打开文件后，最近阅读会显示在这里。"
+            }
+            SmartSource::Folder
                 if spec.template.as_deref() == Some("tagged")
                     && self.state.config.settings.workbench.tags =>
             {

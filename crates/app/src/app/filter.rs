@@ -201,7 +201,12 @@ impl App {
                 .get(&self.state.host_of(f.id))
                 .filter(|w| w.active_fence() == f.id)
                 .map(|w| w.item_count())
-                .unwrap_or_else(|| items.iter().filter(|it| filter_keeps(it, &q)).count()),
+                .unwrap_or_else(|| {
+                    items
+                        .iter()
+                        .filter(|it| filter_keeps(it, &q) || self.workbench.note_matches(it, &q))
+                        .count()
+                }),
         };
         (shown, items.len())
     }

@@ -1069,9 +1069,26 @@
         <div class="group"><div class="card" style="display:block">
           <div id="memoName" style="overflow-wrap:anywhere"></div>
           <input id="fileMemo" type="text" aria-label="文件备注" maxlength="160" placeholder="写下备注，留空保存可清除" style="width:100%;margin:12px 0;box-sizing:border-box">
-          <button type="button" id="memoSave">保存备注</button> <button type="button" id="memoCancel">取消</button>
+          <div style="margin-bottom:12px"><label for="memoDue">文件到期日　</label><input id="memoDue" type="date"> <button type="button" id="memoClear">清除日期</button></div>
+          <button type="button" id="memoSave">保存</button> <button type="button" id="memoCancel">取消</button>
         </div></div>
       </div>
+      <h3>场景与布局</h3>
+      <div class="group">
+        <div class="card"><div class="l"><div><div class="t">桌面场景</div><div class="s">也可以右键托盘图标切换。演示时隐藏全部分区，返回日常恢复。</div></div></div>
+          <select data-bind="workbench.scene" aria-label="桌面场景"><option value="daily">日常</option><option value="research">科研</option><option value="study">上课</option><option value="contest">竞赛</option><option value="focus">专注</option><option value="present">演示</option></select></div>
+        <div class="card"><div class="l"><div><div class="t">精简标题栏</div><div class="s">悬停标题栏时显示复制按钮，保留计数和展开箭头。</div></div></div><div class="toggle" role="switch" tabindex="0" data-bind="workbench.quietHeader"></div></div>
+        <div class="card"><div class="l"><div><div class="t">智能透明度</div><div class="s">收起时稍微通透，展开时加深底色。</div></div></div><div class="toggle" role="switch" tabindex="0" data-bind="workbench.smartOpacity"></div></div>
+        <div class="card"><div class="l"><div><div class="t">文献按来源分组</div><div class="s">右键收起或展开来源。分组时保留各目录的副本。</div></div></div><div class="toggle" role="switch" tabindex="0" data-bind="workbench.groupSources"></div></div>
+      </div>
+      <h3>标签名称与颜色</h3>
+      <div class="group">
+        <div class="card"><label for="wbLabel0">标签 1</label><input type="text" maxlength="10" id="wbLabel0" style="width:48%"><input type="color" aria-label="标签 1 颜色" id="wbColor0"></div>
+        <div class="card"><label for="wbLabel1">标签 2</label><input type="text" maxlength="10" id="wbLabel1" style="width:48%"><input type="color" aria-label="标签 2 颜色" id="wbColor1"></div>
+        <div class="card"><label for="wbLabel2">标签 3</label><input type="text" maxlength="10" id="wbLabel2" style="width:48%"><input type="color" aria-label="标签 3 颜色" id="wbColor2"></div>
+      </div>
+      <h3>本机备份</h3>
+      <div class="group"><div class="card"><div class="l"><div><div class="t">程序、布局与组件记录</div><div class="s">恢复前再次确认并自动备份当前版本。仅用于本机。</div></div></div><button type="button" id="wbBackup">立即备份</button><button type="button" id="wbRestore">恢复最近备份</button></div></div>
       <h3>文件与快捷方式</h3>
       <div class="group">
         <div class="card"><div class="l"><span class="ic">&#xE734;</span><div><div class="t">收藏夹</div><div class="s">右键文件或文件夹即可收藏。关闭后隐藏列表内容，保留收藏。</div></div></div><div class="toggle" role="switch" tabindex="0" data-bind="workbench.favorites"></div></div>
@@ -2057,6 +2074,21 @@
     this.dataset.armed = 'yes'; this.textContent = '再次点击确认';
     setTimeout(() => { this.dataset.armed = ''; this.textContent = '清空记录'; }, 4000);
   };
+  const memoDue=document.getElementById('memoDue');
+  document.getElementById('memoClear').onclick=()=>memoDue.value='';
+  document.getElementById('wbBackup').onclick=()=>send({type:'maintenance',restore:false});
+  document.getElementById('wbRestore').onclick=()=>send({type:'maintenance',restore:true});
+  function bindWorkbenchLabels() {
+    const w=state.settings.workbench;
+    if(!w)return;
+    for(let i=0;i<3;i++){
+      const name=document.getElementById('wbLabel'+i), color=document.getElementById('wbColor'+i);
+      if(document.activeElement!==name)name.value=w.tagNames[i];
+      if(document.activeElement!==color)color.value=w.tagColors[i];
+      name.onchange=()=>{name.value=name.value.trim()||w.tagNames[i]; w.tagNames[i]=name.value;commit('workbench.tagNames')};
+      color.onchange=()=>{w.tagColors[i]=color.value;commit('workbench.tagColors')};
+    }
+  }
   let memoToken = null;
   const memoField = document.getElementById('fileMemo');
   function updateMemo(memo) {
@@ -2065,11 +2097,12 @@
     memoToken=token;
     document.getElementById('memoBox').hidden=!memo;
     document.getElementById('memoName').textContent=memo?.label || '';
+    memoDue.value=memo?.due || '';
     memoField.value=memo?.text || '';
     if (memo) requestAnimationFrame(()=>memoField.focus());
   }
   function sendMemo(save) {
-    if (memoToken) send({type:'finishMemo',token:memoToken,text:save ? memoField.value : null});
+    if (memoToken) send({type:'finishMemo',token:memoToken,due:memoDue.value,text:save ? memoField.value : null});
   }
   document.getElementById('memoSave').onclick=()=>sendMemo(true);
   document.getElementById('memoCancel').onclick=()=>sendMemo(false);
@@ -4331,6 +4364,7 @@
       if (was && m.peekHotkey && (was[0] !== m.settings.peek.enabled || !sameKey(was[1], m.peekHotkey.chosen))) peekRecorder.error = '';
       state = m;
       updateMemo(m.fileMemo);
+      bindWorkbenchLabels();
       state.settings.language ||= 'zh-CN';
       const languageChanged = i18n.set(m.locale || 'zh-CN', m.translations);
       translateStatic();

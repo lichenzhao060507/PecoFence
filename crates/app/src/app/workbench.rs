@@ -2,7 +2,10 @@
 use super::*;
 use std::fs;
 mod presentation;
+mod studies;
 mod tracking;
+pub(super) use studies::SCENES;
+pub(super) const GROUP: u32 = studies::GROUP;
 use presentation::paper_key;
 pub(super) const PIN: u32 = 126;
 pub(super) const NOTE: u32 = 127;
@@ -12,6 +15,8 @@ type FollowResult = Vec<(String, String, Identity)>;
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct Extras {
+    reading: Vec<String>,
+    deadlines: HashMap<String, String>,
     pins: HashSet<String>,
     notes: HashMap<String, String>,
     identities: HashMap<String, Identity>,
@@ -33,6 +38,8 @@ pub(super) struct Library {
     readable: bool,
     extra: Extras,
     pending: Option<std::sync::mpsc::Receiver<FollowResult>>,
+    collapsed: HashSet<PathBuf>,
+    launching: HashSet<PathBuf>,
     unfolded: HashSet<(String, u64)>,
     editing: Option<(String, String)>,
 }
@@ -80,6 +87,8 @@ impl Library {
             extra,
             pending: None,
             editing: None,
+            collapsed: HashSet::new(),
+            launching: HashSet::new(),
             unfolded: HashSet::new(),
             data: lists,
         }
@@ -117,6 +126,7 @@ impl Library {
             } else {
                 vec![]
             }),
+            "recentPapers" => Some(self.extra.reading.clone()),
             "recentFiles" => Some(if settings.recent {
                 self.data.1.clone()
             } else {
@@ -131,7 +141,7 @@ impl App {
         let active = self.state.active_tab_of(self.state.host_of(fence));
         match self.state.smart_spec(active)?.template.as_deref() {
             Some("favorites") => Some(FAVORITE),
-            Some("recentFiles") => Some(FORGET),
+            Some("recentFiles" | "recentPapers") => Some(FORGET),
             Some("tagged") => Some(CLEAR),
             _ => None,
         }
@@ -162,16 +172,8 @@ impl App {
             false,
         );
         if let [only] = items {
-            menu.item(
-                NOTE,
-                if self.workbench.extra.notes.contains_key(&key(&paths[0])) {
-                    "编辑文件备注…"
-                } else {
-                    "添加文件备注…"
-                },
-                false,
-                false,
-            );
+            self.study_actions(menu, fence, &paths[0]);
+            menu.item(NOTE, "文件备注与到期提醒…", false, false);
             if self.is_paper_view(fence)
                 && let Some(item) = self.state.item(*only)
             {
@@ -219,9 +221,9 @@ impl App {
             let tags = PopupMenu::new();
             for (i, name) in [
                 "清除标签",
-                "杏黄 · 待处理",
-                "雾蓝 · 进行中",
-                "松绿 · 已完成",
+                opts.tag_names[0].as_str(),
+                opts.tag_names[1].as_str(),
+                opts.tag_names[2].as_str(),
             ]
             .iter()
             .enumerate()
@@ -235,12 +237,22 @@ impl App {
             }
             menu.submenu("颜色标签", tags);
         }
-        if opts.recent && paths.iter().any(|p| present(&self.workbench.data.1, p)) {
+        if opts.recent
+            && paths.iter().any(|p| {
+                present(&self.workbench.data.1, p) || present(&self.workbench.extra.reading, p)
+            })
+        {
             menu.item(FORGET, "从最近使用移除", false, false);
         }
     }
     pub(super) fn library_action(&mut self, cmd: u32, items: &[ItemId]) {
         let paths = self.library_paths(items);
+        if cmd >= studies::SOURCE {
+            if let [path] = paths.as_slice() {
+                self.study_action(cmd, path);
+            }
+            return;
+        }
         if cmd == FOLD {
             if let Some(it) = items.first().and_then(|id| self.state.item(*id)) {
                 let k = paper_key(it);
@@ -275,7 +287,10 @@ impl App {
                 }
                 FAVORITE if all => remove(favorites, &path),
                 FAVORITE if !present(favorites, &path) => favorites.push(path),
-                FORGET => remove(recent, &path),
+                FORGET => {
+                    remove(recent, &path);
+                    remove(&mut self.workbench.extra.reading, &path);
+                }
                 CLEAR => {
                     tags.remove(&key(&path));
                 }
@@ -297,6 +312,7 @@ impl App {
     }
     pub(super) fn clear_recent(&mut self) {
         self.workbench.data.1.clear();
+        self.workbench.extra.reading.clear();
         self.save_library();
         self.refresh_library();
     }
@@ -310,7 +326,28 @@ impl App {
         if it.is_folder {
             return;
         }
-        let Some(path) = it.path() else { return };
+        let Some(path) = it.path().map(str::to_owned) else {
+            return;
+        };
+        let paper = self
+            .state
+            .fences()
+            .iter()
+            .filter(|f| {
+                matches!(
+                    f.smart.as_ref().and_then(|s| s.template.as_deref()),
+                    Some("papers" | "recentPapers")
+                )
+            })
+            .any(|f| {
+                self.state
+                    .unsorted_items_of(f)
+                    .any(|it| it.path().is_some_and(|p| p.eq_ignore_ascii_case(&path)))
+            });
+        if paper {
+            self.record_paper(&path);
+        }
+        let path = path.as_str();
         if !Path::new(path).is_absolute()
             || self.workbench.data.1.first().is_some_and(|p| p == path)
         {
@@ -328,7 +365,7 @@ impl App {
             .iter()
             .filter(
                 |f| match f.smart.as_ref().and_then(|s| s.template.as_deref()) {
-                    Some("recentFiles") => true,
+                    Some("recentFiles" | "recentPapers") => true,
                     Some("favorites" | "tagged") => !recent_only,
                     _ => false,
                 },
@@ -382,6 +419,8 @@ impl Library {
             .2
             .keys()
             .chain(&self.extra.pins)
+            .chain(&self.extra.reading)
+            .chain(self.extra.deadlines.keys())
             .chain(self.extra.notes.keys())
             .chain(&self.data.1)
             .chain(&self.data.0)
@@ -395,7 +434,7 @@ impl Library {
             return false;
         }
         let mut moved = false;
-        for list in [&mut self.data.0, &mut self.data.1] {
+        for list in [&mut self.data.0, &mut self.data.1, &mut self.extra.reading] {
             if present(list, old) {
                 remove(list, new);
                 for path in list.iter_mut() {
@@ -405,6 +444,10 @@ impl Library {
                 }
                 moved = true;
             }
+        }
+        if let Some(date) = self.extra.deadlines.remove(&k) {
+            self.extra.deadlines.entry(to.clone()).or_insert(date);
+            moved = true;
         }
         if let Some(tag) = self.data.2.remove(&k) {
             self.data.2.entry(to.clone()).or_insert(tag);
@@ -519,7 +562,7 @@ impl App {
     pub(super) fn memo_state(&self) -> Option<serde_json::Value> {
         let (token, p) = self.workbench.editing.as_ref()?;
         Some(
-            serde_json::json!({"token":token,"label":Path::new(p).file_name()?.to_string_lossy(),"text":self.workbench.extra.notes.get(&key(p))}),
+            serde_json::json!({"token":token,"label":Path::new(p).file_name()?.to_string_lossy(),"due":self.workbench.extra.deadlines.get(&key(p)),"text":self.workbench.extra.notes.get(&key(p))}),
         )
     }
     pub(super) fn finish_memo(&mut self, v: &serde_json::Value) {
@@ -532,6 +575,21 @@ impl App {
         let k = key(path);
         self.workbench.editing = None;
         if let Some(text) = v["text"].as_str() {
+            if let Some(due) = v["due"].as_str() {
+                if due.is_empty() {
+                    self.workbench.extra.deadlines.remove(&k);
+                } else if due.len() == 10
+                    && due.bytes().enumerate().all(|(i, b)| {
+                        if matches!(i, 4 | 7) {
+                            b == b'-'
+                        } else {
+                            b.is_ascii_digit()
+                        }
+                    })
+                {
+                    self.workbench.extra.deadlines.insert(k.clone(), due.into());
+                }
+            }
             let text: String = text
                 .trim()
                 .chars()
@@ -556,7 +614,13 @@ fn workspace_metadata_follows() {
     lib.extra.pins.insert(key("D:/old"));
     lib.data.2.insert(key("D:/old"), 1);
     lib.extra.notes.insert(key("D:/old"), "待校对".into());
+    lib.extra
+        .deadlines
+        .insert(key("D:/old"), "2026-12-01".into());
+    lib.extra.reading.push("D:/old".into());
     assert!(lib.relocate("d:/OLD", "D:/new"));
+    assert_eq!(lib.extra.deadlines[&key("D:/new")], "2026-12-01");
+    assert!(present(&lib.extra.reading, "D:/new"));
     assert!(lib.pinned("d:/new") && present(&lib.data.0, "D:/new"));
     assert_eq!(lib.tag("D:/new"), 1);
     assert_eq!(lib.extra.notes[&key("D:/new")], "待校对");

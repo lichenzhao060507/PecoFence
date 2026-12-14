@@ -366,6 +366,9 @@ impl App {
 
     /// Peek: fences float above everything (over a dimmer) until ended.
     pub(super) fn toggle_peek(&mut self) {
+        if self.state.config.settings.workbench.scene == "present" {
+            return;
+        }
         if let Some(p) = self.peek.as_mut() {
             let now = Instant::now();
             if p.is_closing() {

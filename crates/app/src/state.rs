@@ -1484,6 +1484,7 @@ impl AppState {
                 // A tool that is switched off shows nothing (tool fences never join tabs).
                 let tool_off = f.tool.is_some_and(|t| !t.enabled(&settings.tools));
                 tool_off
+                    || !settings.workbench.shows(&f.title)
                     || ((empty || beside_windows_icons)
                         && f.tab_host.is_none()
                         && self.tabs_of(f.id).len() <= 1)
@@ -2384,8 +2385,10 @@ impl AppState {
 
     fn sorted_members(&self, fence: &Fence, held: bool) -> Vec<&Item> {
         let mut items = self.fence_members(fence, held);
-        if fence.smart.as_ref().and_then(|s| s.template.as_deref()) == Some("recentFiles")
-            && fence.view.sort == SortMode::Manual
+        if matches!(
+            fence.smart.as_ref().and_then(|s| s.template.as_deref()),
+            Some("recentFiles" | "recentPapers")
+        ) && fence.view.sort == SortMode::Manual
         {
             if fence.view.reverse {
                 items.reverse();

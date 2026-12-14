@@ -6,6 +6,12 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, rename_all = "camelCase")]
 pub struct Workbench {
+    pub scene: String,
+    pub tag_names: [String; 3],
+    pub tag_colors: [String; 3],
+    pub group_sources: bool,
+    pub smart_opacity: bool,
+    pub quiet_header: bool,
     pub favorites: bool,
     pub recent: bool,
     pub tags: bool,
@@ -22,6 +28,12 @@ pub struct Workbench {
 impl Default for Workbench {
     fn default() -> Self {
         Self {
+            scene: "daily".into(),
+            tag_names: ["待处理".into(), "进行中".into(), "已完成".into()],
+            tag_colors: ["#E7BF7D".into(), "#89B8E2".into(), "#85C7A7".into()],
+            group_sources: false,
+            smart_opacity: true,
+            quiet_header: true,
             favorites: true,
             recent: true,
             tags: true,
@@ -39,6 +51,51 @@ impl Default for Workbench {
 }
 
 impl Workbench {
+    pub fn color(&self, tag: u8) -> Option<[u8; 3]> {
+        let value = self
+            .tag_colors
+            .get(tag.checked_sub(1)? as usize)?
+            .strip_prefix('#')?;
+        if value.len() != 6 {
+            return None;
+        }
+        let rgb = u32::from_str_radix(value, 16).ok()?;
+        Some([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8])
+    }
+    pub fn shows(&self, title: &str) -> bool {
+        match self.scene.as_str() {
+            "present" => false,
+            "study" => matches!(
+                title,
+                "课程"
+                    | "大学"
+                    | "雅思"
+                    | "下载"
+                    | "今日日程"
+                    | "连玉君 Stata"
+                    | "机器学习讲义"
+                    | "番茄钟"
+            ),
+            "research" => matches!(
+                title,
+                "科研"
+                    | "竞赛"
+                    | "最近文献"
+                    | "最近阅读"
+                    | "AI 工具"
+                    | "任务焦点"
+                    | "番茄钟"
+                    | "连玉君 Stata"
+                    | "机器学习讲义"
+            ),
+            "contest" => matches!(
+                title,
+                "竞赛" | "科研" | "AI 工具" | "任务焦点" | "今日日程" | "番茄钟" | "下载"
+            ),
+            "focus" => matches!(title, "番茄钟" | "任务焦点"),
+            _ => true,
+        }
+    }
     pub fn enabled(&self, template: Option<&str>) -> bool {
         match template {
             Some("papers") => self.papers,
@@ -47,6 +104,7 @@ impl Workbench {
             Some("favorites") => self.favorites,
             Some("tagged") => self.tags,
             Some("recentFiles") => self.recent,
+            Some("recentPapers") => self.recent && self.papers,
             _ => true,
         }
     }
