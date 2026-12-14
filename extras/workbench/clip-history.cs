@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using Windows.ApplicationModel.DataTransfer;
@@ -24,15 +25,15 @@ static class History {
             return Convert.ToBase64String(bytes.ToArray());
         }
     }
-    static object Entry(ClipboardHistoryItem item) {
+    static async Task<object> Entry(ClipboardHistoryItem item) {
         string sample = "暂不支持预览", thumb = null;
         try {
             var data = item.Content;
             if (data.Contains(StandardDataFormats.Text))
-                sample = Preview(data.GetTextAsync().AsTask().Result);
+                sample = Preview(await data.GetTextAsync());
             else if (data.Contains(StandardDataFormats.Bitmap)) {
-                var bitmap = data.GetBitmapAsync().AsTask().Result;
-                using (var source = bitmap.OpenReadAsync().AsTask().Result)
+                var bitmap = await data.GetBitmapAsync();
+                using (var source = await bitmap.OpenReadAsync())
                 using (var stream = source.AsStreamForRead())
                 using (var image = Image.FromStream(stream)) {
                     sample = image.Width + " × " + image.Height;
@@ -42,18 +43,33 @@ static class History {
         } catch (Exception) { sample = "预览不可用"; }
         return new { id=item.Id, stamp=item.Timestamp.LocalDateTime.ToString("MM-dd HH:mm"), sample, thumb };
     }
+    static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 8000000 };
+    static void Send(object data) {
+        Console.WriteLine(Json.Serialize(data));
+        Console.Out.Flush();
+    }
     static object Run(string op) {
         if (op == "selftest") {
             using (var bmp = new Bitmap(640,360))
                 return new { sample=Preview("测试\n文字"), url=Preview("https://example.org"), mask=Preview("123456"), thumb=Thumbnail(bmp) };
         }
+        if (op != "preview" && op != "status" && !op.StartsWith("copy ", StringComparison.Ordinal)) return new { status="Error" };
         if (!Clipboard.IsHistoryEnabled()) return new { status="Disabled" };
         var result = Clipboard.GetHistoryItemsAsync().AsTask().Result;
         string status = result.Status.ToString();
-        if (status == "Success" && op == "preview")
-            return new { status, entries=result.Items.Take(20).Select(Entry).ToArray() };
-        if (status == "Success" && op == "copy") {
-            string id = Console.ReadLine();
+        if (status != "Success" || op == "status") return new { status };
+        if (op == "preview") {
+            var items = result.Items.Take(20).ToArray();
+            for (int start = 0; start < items.Length; ) {
+                int count = start == 0 ? 1 : 3;
+                var entries = Task.WhenAll(items.Skip(start).Take(count).Select(Entry)).GetAwaiter().GetResult();
+                start += entries.Length;
+                if (start == items.Length) return new { status, entries };
+                Send(new { status="More", entries });
+            }
+        }
+        else {
+            string id = op.Substring(5);
             var match = result.Items.FirstOrDefault(i => i.Id == id);
             status = match == null ? "Expired" : Clipboard.SetHistoryItemAsContent(match).ToString();
         }
@@ -62,14 +78,16 @@ static class History {
     [System.Runtime.InteropServices.DllImport("combase.dll")]
     static extern int RoInitialize(uint flags);
     [STAThread]
-    static void Main(string[] args) {
+    static void Main() {
         Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
         RoInitialize(0);
-        var json = new JavaScriptSerializer { MaxJsonLength = 8000000 };
-        try { Console.Write(json.Serialize(Run(args.Single()))); }
-        catch (Exception e) {
-            Console.Write(json.Serialize(new {status="Error", type=e.GetType().Name, hr=e.HResult}));
-            Environment.ExitCode = 1;
+        // Warm the serializer without querying clipboard history. Only explicit
+        // preview/copy commands enter the Windows API, never a background poll.
+        Json.Serialize(new { status="Ready" });
+        string op;
+        while ((op = Console.ReadLine()) != null) {
+            try { Send(Run(op)); }
+            catch (Exception) { Send(new { status="Error" }); }
         }
     }
 }

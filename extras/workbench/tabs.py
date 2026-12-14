@@ -3,6 +3,8 @@ import datetime as dt
 import json
 import base64
 import tempfile
+import threading
+import queue
 import atexit
 from functools import cache
 from snapshot import note, Watch, agenda_paths, daily as daily_note
@@ -74,21 +76,27 @@ def elapsed_text(seconds):
     return f'{mins} 分钟' if mins or not seconds else '不足 1 分钟'
 
 
-def totals(log, day):
-    return insights.totals(log, day, ZONE)
-
-
-def clipboard(op, item=''):
-    proc = subprocess.run([str(HERE/'clip-history.exe'),op],
-                          input=(item+'\n').encode('utf8'),capture_output=True,
-                          creationflags=subprocess.CREATE_NO_WINDOW,timeout=9,check=True)
-    return json.loads(proc.stdout.decode('utf-8-sig'))
+def start_reader(events):
+    proc = subprocess.Popen([str(HERE/'clip-history.exe')], stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            creationflags=subprocess.CREATE_NO_WINDOW)
+    def read():
+        try:
+            for raw in proc.stdout:
+                events.put((proc, json.loads(raw)))
+                del raw
+        finally:
+            events.put((proc, {'status':'Closed'}))
+    threading.Thread(target=read, daemon=True).start()
+    return proc
 
 
 class Pages(host.Panel):
     def __init__(self,kind):
         super().__init__(kind)
         self.section = 'home'
+        self.events = queue.SimpleQueue()
+        self.reader = self.pending = None
         self.last_clip = []
         self.pictures = None
         self.caption = None
@@ -101,15 +109,16 @@ class Pages(host.Panel):
 
     def show(self):
         self.actions = {}
-        if self.watch and self.watch.changed(now().date()):
+        if self.pending and time.monotonic() >= self.timeout:
+            self.close_reader()
+            self.tell('读取超时，请刷新。',45)
+        if self.section=='clip' and time.monotonic()>=self.hide_at:
+            self.handle('page-home')
+        if self.section!='clip' and self.watch and self.watch.changed(now().date()):
             for read in (host.tasks, host.plan, host.rows, daily_note, deadlines, note, agenda_paths):
                 if hasattr(read, 'cache_clear'):
                     read.cache_clear()
             self.caption = None
-        if self.section=='clip' and time.time()>=self.hide_at:
-            self.until = 0
-            self.clear_clips()
-            self.section = 'home'
         if self.section=='home':
             out = getattr(self,self.kind)()
             if self.kind=='today':
@@ -143,9 +152,9 @@ class Pages(host.Panel):
         result = [nav,' | pane='+self.section+' hidden=true','---']+out[:287]
         try:
             minute = now().replace(second=0, microsecond=0)
-            if self.kind=='clock' or not self.caption or self.caption[0]!=minute:
+            if self.section!='clip' and (self.kind=='clock' or not self.caption or self.caption[0]!=minute):
                 self.caption = minute, self.summary()
-            summary = self.caption[1]
+            summary = self.caption[1] if self.caption else ''
         except Exception:
             # An inaccessible task source must not disable panel actions.
             summary = ''
@@ -162,7 +171,7 @@ class Pages(host.Panel):
                 state, count = self.timer_state, self.timer_count
             else:
                 state = get('timer.json',host.timer_default())
-                count = totals(get('sessions.json',[]),day)[day][1]
+                count = insights.totals(get('sessions.json',[]),day,ZONE)[day][1]
             return headlines.timer_caption(state,host.elapsed(state,time.time()),count)
         if self.kind=='focus':
             entries = {}
@@ -214,7 +223,7 @@ class Pages(host.Panel):
 
     def stats(self):
         today = now().date()
-        days = totals(get('sessions.json',[]),today)
+        days = insights.totals(get('sessions.json',[]),today,ZONE)
         seconds = sum(v[0] for v in days.values())
         count = sum(v[1] for v in days.values())
         out = [line(cell('今天   '+elapsed_text(days[today][0]),'',A,'fill=true bold=true'),
@@ -266,32 +275,58 @@ class Pages(host.Panel):
             out.append(cell(f'{bad} 个来源暂不可用','',O))
         return out
 
+    def close_reader(self):
+        proc, self.reader, self.pending = self.reader, None, None
+        if proc and proc.poll() is None:
+            proc.kill()
+
     def clear_clips(self):
-        self.last_clip = []
+        if self.pending:
+            self.close_reader()
+        self.last_clip.clear()
         if self.pictures:
             self.pictures.cleanup()
             self.pictures = None
 
-    def load_clips(self):
+    def request(self, command):
         self.clear_clips()
         self.notice = ''
+        self.hide_at = time.monotonic()+45
+        self.until = 0
+        self.pending = command.split(' ',1)[0]
+        self.timeout = time.monotonic()+9
         try:
-            data = clipboard('preview')
-            if data['status']=='Success':
-                for i, item in enumerate(data.get('entries') or []):
-                    blob = item.pop('thumb', None)
-                    if blob:
-                        if not self.pictures:
-                            self.pictures = tempfile.TemporaryDirectory(prefix='PecoPreview-',ignore_cleanup_errors=True)
-                        path = Path(self.pictures.name) / f'{i}.png'
-                        path.write_bytes(base64.b64decode(blob,validate=True))
-                        item['path'] = path
-                    self.last_clip.append(item)
-            else:
-                self.notice = '系统历史不可用，请检查 Windows 剪贴板历史开关。'
-        except Exception:
-            self.notice = '暂时无法读取系统历史，请稍后刷新。'
-        self.hide_at = self.until = time.time()+45
+            if not self.reader or self.reader.poll() is not None:
+                self.reader = start_reader(self.events)
+            self.reader.stdin.write((command+'\n').encode('utf8'))
+            self.reader.stdin.flush()
+        except OSError:
+            self.close_reader()
+            self.tell('剪贴板助手不可用，请刷新。')
+
+    def receive(self, proc, data):
+        # Discard replies queued before a tab switch, refresh or timeout.
+        if proc is not self.reader or not self.pending:
+            return
+        status = data['status']
+        op = self.pending
+        if status!='More':
+            self.pending = None
+        if op=='copy':
+            self.handle('page-home')
+            self.tell('已复制到剪贴板' if status=='Success' else '条目已变化或不可用，请刷新。')
+        elif status not in ('Success','More'):
+            self.tell('系统历史不可用，请检查 Windows 剪贴板历史开关。',45)
+        else:
+            for item in data.get('entries',[]):
+                blob = item.pop('thumb',None)
+                if blob:
+                    if not self.pictures:
+                        self.pictures = tempfile.TemporaryDirectory(prefix='PecoPreview-',ignore_cleanup_errors=True)
+                    path = Path(self.pictures.name) / f'{len(self.last_clip)}.png'
+                    path.write_bytes(base64.b64decode(blob,validate=True))
+                    item['path'] = path
+                self.last_clip.append(item)
 
     def clips(self):
         out = [line(cell(f'剪贴板  {len(self.last_clip)}','',V,'fill=true'),btn('刷新','reload'),btn('收起','page-home',False,S))]
@@ -302,17 +337,22 @@ class Pages(host.Panel):
                 preview.append(cell('',key,G,f'image="{rec["path"]}" width=116 height=64'))
             label = esc(rec.get('sample') or '') or '空白内容'
             out.append(line(*preview,cell(label,key,G,'fill=true tooltip="'+label+'"'),cell(esc(rec['stamp']),key,B)))
-        if not self.last_clip and not self.notice:
+        if self.pending:
+            out.append(cell('复制中…' if self.pending=='copy' else '读取中…','',S))
+        elif not self.last_clip and (not self.notice or time.time()>=self.until):
             out.append(cell('暂无可显示的条目。','',S))
         return out
 
     def handle(self,act):
+        if isinstance(act,tuple):
+            return self.receive(*act)
         if act.startswith('page-') and act[5:] in dict(PAGES[self.kind]):
             self.section=act[5:]
-            self.clear_clips()
             self.until=0
             if self.section=='clip':
-                self.load_clips()
+                self.request('preview')
+            else:
+                self.clear_clips()
             return
         if act=='detail' and self.kind=='clock':
             self.section='home'
@@ -320,16 +360,9 @@ class Pages(host.Panel):
             return
         if self.section=='clip':
             if act=='reload':
-                self.load_clips()
+                self.request('preview')
             elif act in self.actions and self.actions[act][0]=='recopy':
-                _,args=self.actions[act]
-                try:
-                    success=clipboard('copy',args[0])['status']=='Success'
-                except Exception:
-                    success=False
-                self.section='home'
-                self.clear_clips()
-                self.tell('已复制到剪贴板' if success else '条目已变化或不可用，请刷新。')
+                self.request('copy '+self.actions[act][1][0])
             return
         if self.section=='count' and act=='newDate':
             if not self.child or self.child.poll() is not None:
@@ -357,7 +390,52 @@ class Pages(host.Panel):
             raise
 
 
+def run(kind):
+    panel = Pages(kind)
+    def read():
+        for line in sys.stdin:
+            panel.events.put(line.strip())
+        panel.events.put(None)
+    threading.Thread(target=read,daemon=True).start()
+    if kind=='focus':
+        try:
+            panel.reader = start_reader(panel.events)
+        except OSError:
+            pass  # Retry on demand.
+    last = 0
+    previous = revision = None
+    try:
+        while True:
+            try:
+                act = panel.events.get(timeout=.5)
+            except queue.Empty:
+                act = ''
+            if act is None:
+                break
+            try:
+                rev = get('timer.json',{}) if kind=='clock' else get('revision.json',0)
+                interval = 2 if panel.until>last or panel.section=='clip' else 25
+                if kind=='clock' and rev.get('start'):
+                    interval = .9
+                if not act and revision==rev and time.time()-last<interval:
+                    continue
+                if act:
+                    try:
+                        panel.handle(act)
+                    except Exception:
+                        panel.tell('记录已变化或暂不可写，已重新读取')
+                out = panel.show()
+                revision, last = rev, time.time()
+            except Exception:
+                out = '暂时无法读取，请点击重试 | action=refresh'
+            if out!=previous:
+                print('~~~\n'+out,flush=True)
+                previous = out
+    finally:
+        panel.clear_clips()
+        panel.close_reader()
+
+
 if __name__=='__main__':
     sys.stdout.reconfigure(newline=chr(10))
-    host.Panel=Pages
-    host.loop(sys.argv[1])
+    run(sys.argv[1])
