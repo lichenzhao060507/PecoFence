@@ -740,7 +740,7 @@
   "双击 Ctrl": "Deux fois Ctrl",
   "自定义…": "Personnalisé…",
   "快速按两下 Ctrl 打开速览，直接带搜索框；再按两下关闭。全屏的游戏或视频在前面时不响应": "Appuyez deux fois rapidement sur Ctrl pour ouvrir l’aperçu avec la zone de recherche, et recommencez pour la fermer. Sans effet quand un jeu ou une vidéo en plein écran est au premier plan.",
-  "也可以选“双击 Ctrl”，或者选“自定义…”按下别的组合键": "Vous pouvez aussi choisir « Deux fois Ctrl », ou « Personnalisé… » pour appuyer sur un autre raccourci.",
+  "选择“自定义…”可录制其他组合键": "Choisissez « Personnalisé… » pour enregistrer un autre raccourci clavier.",
   "文件对话框": "Boîtes de dialogue de fichiers",
   "速览搜索也找整台电脑（Everything）": "La recherche de l’aperçu trouve aussi les fichiers de tout l’ordinateur (Everything)",
   "语言": "Langue",

@@ -145,12 +145,12 @@ impl App {
             return;
         }
         let peek = &self.state.config.settings.peek;
-        // 「双击 Ctrl」 chosen: the combination stays in the settings but is not registered.
-        let want = (peek.enabled && !peek.double_ctrl).then(|| peek.chosen_hotkey());
+        // A combination toggles the fences. Double Ctrl independently opens their search box.
+        let want = peek.enabled.then(|| peek.chosen_hotkey());
         // While a fallback is registered `want != peek_hotkey`, so every sync (startup, preset,
         // settings apply) retries the preferred combination first and switches back once free.
         if want == self.peek_hotkey {
-            // Peek switched off, or to 「双击 Ctrl」, while no shortcut worked.
+            // Peek may have been switched off while no shortcut worked.
             self.apply_tray_wanted("peek shortcut");
             return;
         }
@@ -292,8 +292,8 @@ impl App {
         }
     }
 
-    /// 「快捷键」 on the settings page: a recorded key press or a combination from the list
-    /// (it replaces 「双击 Ctrl」). A combination that is refused or taken leaves the settings
+    /// 「快捷键」 on the settings page: a recorded key press or a combination from the list.
+    /// A combination that is refused or taken leaves the settings
     /// as they are and the page keeps recording.
     pub(super) fn set_peek_hotkey_from_page(&mut self, mods: u32, vk: u32) {
         let recording = self.hotkeys_paused;
@@ -325,7 +325,6 @@ impl App {
             None => {
                 let mut settings = self.state.config.settings.clone();
                 settings.peek.set_hotkey(h);
-                settings.peek.double_ctrl = false;
                 self.apply_settings(settings, "settings");
                 // The choice already in the settings changes nothing above, but while a
                 // fallback stands in for it, it is free again now: switch back.
@@ -345,7 +344,7 @@ impl App {
     }
 
     /// `peekHotkey` of the settings state: the chosen shortcut, the one registered (`null`
-    /// when Peek is off, 「双击 Ctrl」 is chosen or every combination is taken) and the quick
+    /// when Peek is off or every combination is taken) and the quick
     /// choices.
     pub(super) fn peek_hotkey_json(&self) -> serde_json::Value {
         serde_json::json!({

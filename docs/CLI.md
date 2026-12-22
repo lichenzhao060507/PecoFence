@@ -330,10 +330,10 @@ how often a second the fences take the newest frame; default `30`),
 or of the website's copy of it when GitHub gives no answer,
 about a minute after start and then once a day, and a card once per new version; default on),
 `usageStats` (「帮助改进 PecoFence」: [usage statistics](USAGE_STATS.md); default on),
-`autostart`, `peek.enabled`, `peek.doubleCtrl` (`true` makes
-Peek open by pressing Ctrl twice quickly, with its search box, instead of the shortcut, which stays
-saved but is not registered; setting `peek.hotkey` or `peek.customHotkey` turns it off; works only
-while `peek.enabled` is on; default off), `quickHide.enabled`,
+`autostart`, `peek.enabled`, `peek.doubleCtrl` (off by default). With `peek.enabled` on,
+the configured combination toggles Peek. Enable `peek.doubleCtrl` to also open the search box
+with two taps of Ctrl. Changing the combination keeps that switch as set.
+Other settings include `quickHide.enabled`,
 `titleAlign` (left/center/right: the title and tab strip in every title row),
 `menuColor` (「菜单颜色」: followMode/light/dark: the colours of every popup menu of PecoFence, the
 tray menu and the fence and item menus with the entries Windows adds, and their tips; followMode

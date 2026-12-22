@@ -135,7 +135,6 @@ function bridge() {
           if (!text) {
             state.peekHotkey.chosen = state.peekHotkey.active = combo;
             state.settings.peek.customHotkey = message.mods === 3 && message.vk === 32 ? null : combo.label;
-            state.settings.peek.doubleCtrl = false;
             setTimeout(window.testRefresh, 0);
           }
           setTimeout(() => receive({ data: { type: 'peekHotkeyResult', ok: !text, text } }), 0);
@@ -1017,12 +1016,11 @@ async function runTests() {
     const peek = doc.getElementById('page-peek');
     const heads = [...peek.querySelectorAll('h3')].map(h => h.textContent).join(' / ');
     assert(heads === '速览 / 搜索 / 文件对话框', 'Headings: ' + heads);
-    for (const bind of ['peek.enabled', 'peek.dim', 'tools.everything', 'tools.dialogJump']) {
+    for (const bind of ['peek.enabled', 'peek.doubleCtrl', 'peek.dim', 'tools.everything', 'tools.dialogJump']) {
       assert(peek.querySelector(`[data-bind="${bind}"]`), bind + ' is not on 速览与搜索');
     }
     assert(peek.contains(doc.getElementById('dialogJumpDemo')) && peek.contains(doc.getElementById('peekHotkeyChoice')), 'The demo or the shortcut list is elsewhere');
     assert(!doc.querySelector('#page-general [data-bind="peek.enabled"]') && !doc.querySelector('#page-tools [data-bind="tools.dialogJump"]'), 'A switch is still on its old page');
-    assert(!doc.querySelector('[data-bind="peek.doubleCtrl"]'), 'Double Ctrl still has its own switch');
     doc.querySelector('[data-page=peek]').click();
     for (const [path, read] of [['tools.dialogJump', s => s.tools.dialogJump], ['tools.everything', s => s.tools.everything]]) {
       const before = frame.contentWindow.testMessages.length;
@@ -2984,9 +2982,9 @@ async function runTests() {
     doc = await reset();
     doc.querySelector('[data-page=peek]').click();
     const box = doc.getElementById('peekHotkey'), edit = doc.getElementById('peekHotkeyEdit'), help = doc.getElementById('peekHotkeyHelp');
-    assert([...choice().options].map(o => o.textContent).join('|') === 'Ctrl + Alt + 空格|Win + Alt + 空格|Ctrl + Shift + 空格|双击 Ctrl|自定义…', 'Choices wrong: ' + [...choice().options].map(o => o.textContent).join('|'));
+    assert([...choice().options].map(o => o.textContent).join('|') === 'Ctrl + Alt + 空格|Win + Alt + 空格|Ctrl + Shift + 空格|自定义…', 'Choices wrong: ' + [...choice().options].map(o => o.textContent).join('|'));
     assert(choiceText() === 'Ctrl + Alt + 空格' && edit.hidden && !doc.getElementById('peekHotkeyWin').checked, 'Active shortcut not shown: ' + choiceText());
-    assert(help.textContent.includes('双击 Ctrl') && help.textContent.includes('自定义…'), 'Help does not mention the other choices: ' + help.textContent);
+    assert(help.textContent.includes('自定义'), 'Help does not mention custom shortcuts: ' + help.textContent);
     choose('custom'); await settle();
     assert(!edit.hidden && box.classList.contains('recording') && doc.activeElement === box && sent('peekHotkeyRecording').at(-1)?.on === true, 'Recording did not start');
     assert(choice().value === 'custom' && help.textContent.includes('Esc'), 'Recording not explained: ' + help.textContent);
@@ -2997,7 +2995,7 @@ async function runTests() {
     assert(set && set.mods === 3 && set.vk === 75, 'Wrong combination sent: ' + JSON.stringify(set));
     assert(!box.classList.contains('recording') && edit.hidden && choice().value === '3:75' && choiceText() === 'Ctrl + Alt + K', 'Saved shortcut not shown: ' + choiceText());
     assert(current().settings.peek.customHotkey === 'Ctrl+Alt+K', 'Shortcut not saved');
-    assert(choice().options.length === 6, 'The recorded combination is not in the list');
+    assert(choice().options.length === 5, 'The recorded combination is not in the list');
   });
   await test('自定义… picked with the mouse in the list the page draws still records (feedback #189, #190)', async () => {
     doc = await reset();
@@ -3082,32 +3080,41 @@ async function runTests() {
     win().testRefresh(); await settle();
     assert(help.classList.contains('error') && choiceText() === 'Win + 空格', 'All-taken state not shown: ' + help.textContent);
   });
-  await test('双击 Ctrl is one of the shortcut choices; a combination replaces it', async () => {
+  await test('双击 Ctrl opens search independently of the Peek combination', async () => {
     doc = await reset();
+    doc.querySelector('[data-page=peek]').click();
     const box = doc.getElementById('peekHotkey'), edit = doc.getElementById('peekHotkeyEdit'), help = doc.getElementById('peekHotkeyHelp');
+    const double = doc.querySelector('[data-bind="peek.doubleCtrl"]');
+    assert(!double.classList.contains('on') && choice().value === '3:32', 'Unexpected Peek defaults');
     const before = win().testMessages.length;
-    choose('double');
+    double.click();
     const patch = win().testMessages.slice(before).find(m => m.type === 'patchSettings');
     assert(patch && patch.settings.peek.doubleCtrl === true && !win().testMessages.slice(before).some(m => m.name === 'setPeekHotkey'), 'Double Ctrl not posted as peek.doubleCtrl');
     await settle();
-    assert(choice().value === 'double' && edit.hidden && help.textContent.includes('按两下') && !help.className.includes('error'), 'Double Ctrl not shown: ' + choice().value + ' ' + help.textContent);
-    // The combination is not registered meanwhile: that is no error.
+    assert(double.classList.contains('on') && choice().value === '3:32' && edit.hidden && !help.classList.contains('error'), 'Double Ctrl displaced the Peek combination');
+    // Double Ctrl cannot mask a failed registration of the regular shortcut.
     current().peekHotkey.active = null;
     win().testRefresh(); await settle();
-    assert(choice().value === 'double' && !help.classList.contains('error'), 'An unregistered combination reported as taken: ' + help.textContent);
-    // 自定义… and Esc go back to 双击 Ctrl.
+    assert(choice().value === '3:32' && help.classList.contains('error'), 'Missing shortcut conflict: ' + help.textContent);
+    current().peekHotkey.active = current().peekHotkey.chosen;
+    win().testRefresh(); await settle();
     choose('custom'); await settle();
-    assert(!edit.hidden && box.classList.contains('recording'), 'Recording did not start from 双击 Ctrl');
+    assert(!edit.hidden && box.classList.contains('recording'), 'Recording did not start with 双击 Ctrl enabled');
     press(box, 'Escape', 27); await settle();
-    assert(choice().value === 'double' && edit.hidden && current().settings.peek.doubleCtrl === true, 'Esc did not go back to 双击 Ctrl');
-    // Peek off: the list is off too.
+    assert(choice().value === '3:32' && edit.hidden && current().settings.peek.doubleCtrl, 'Esc changed a shortcut');
     doc.querySelector('[data-bind="peek.enabled"]').click(); await settle();
-    assert(choice().disabled && choice().value === 'double', 'List usable while Peek is off');
+    assert(choice().disabled && double.getAttribute('aria-disabled') === 'true' && double.tabIndex === -1, 'Peek shortcuts usable while Peek is off');
+    double.click(); await settle();
+    assert(current().settings.peek.doubleCtrl, 'Disabled switch changed the saved choice');
     doc.querySelector('[data-bind="peek.enabled"]').click(); await settle();
-    // A combination from the list replaces it.
+    assert(!choice().disabled && double.tabIndex === 0 && double.classList.contains('on'), 'Peek shortcuts did not return');
     choose('6:32'); await settle();
-    assert(sent('setPeekHotkey').at(-1).mods === 6 && current().settings.peek.doubleCtrl === false && choice().value === '6:32', 'A combination did not replace 双击 Ctrl');
-    assert(!help.textContent.includes('按两下'), 'Help still describes 双击 Ctrl: ' + help.textContent);
+    assert(sent('setPeekHotkey').at(-1).mods === 6 && current().settings.peek.doubleCtrl && choice().value === '6:32', 'A preset disabled 双击 Ctrl');
+    choose('custom'); await settle();
+    press(box, 'k', 75, { ctrlKey: true, altKey: true }); await settle();
+    assert(choice().value === '3:75' && current().settings.peek.doubleCtrl, 'Recording disabled 双击 Ctrl');
+    double.click(); await settle();
+    assert(!current().settings.peek.doubleCtrl && choice().value === '3:75' && current().settings.peek.customHotkey === 'Ctrl+Alt+K', 'Turning off 双击 Ctrl changed the recorded shortcut');
   });
   await test('The Windows desktop shortcut starts unset, records a combination and clears', async () => {
     doc = await reset();
@@ -3580,9 +3587,11 @@ async function runTests() {
     assert(stops() === 'general', 'Tab stops in the nav at the start: ' + stops());
     rows[0].focus();
     press(rows[0], 'ArrowDown', 40); assert(doc.activeElement === rows[1], 'Arrow down did not move to the next row');
-    press(rows[1], 'End', 35); assert(doc.activeElement === rows[6], 'End did not move to the last row');
-    press(rows[6], 'ArrowDown', 40); assert(doc.activeElement === rows[6], 'Arrow down left the last row');
-    press(rows[6], 'Home', 36); press(rows[0], 'ArrowUp', 38); assert(doc.activeElement === rows[0], 'Home / Arrow up at the first row');
+    const last = rows.at(-1);
+    assert(last.dataset.page === 'about', 'About should be the last navigation row');
+    press(rows[1], 'End', 35); assert(doc.activeElement === last, 'End did not move to the last row');
+    press(last, 'ArrowDown', 40); assert(doc.activeElement === last, 'Arrow down left the last row');
+    press(last, 'Home', 36); press(rows[0], 'ArrowUp', 38); assert(doc.activeElement === rows[0], 'Home / Arrow up at the first row');
     assert(doc.getElementById('page-general').classList.contains('on') && stops() === 'general', 'Arrow keys alone changed the page');
     press(rows[0], 'ArrowDown', 40); press(rows[1], 'ArrowDown', 40);
     press(rows[2], ' ', 32);

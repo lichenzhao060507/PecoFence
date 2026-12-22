@@ -740,7 +740,7 @@
   "双击 Ctrl": "Press Ctrl twice",
   "自定义…": "Custom…",
   "快速按两下 Ctrl 打开速览，直接带搜索框；再按两下关闭。全屏的游戏或视频在前面时不响应": "Tap Ctrl twice quickly to open Peek with the search box, and again to close it. Nothing happens while a full-screen game or video is in front.",
-  "也可以选“双击 Ctrl”，或者选“自定义…”按下别的组合键": "You can also choose “Press Ctrl twice”, or “Custom…” to press another shortcut.",
+  "选择“自定义…”可录制其他组合键": "Choose “Custom…” to record another keyboard shortcut.",
   "文件对话框": "File dialogs",
   "速览搜索也找整台电脑（Everything）": "Peek search also finds files on the whole computer (Everything)",
   "语言": "Language",

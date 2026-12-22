@@ -588,7 +588,7 @@ mod ipc {
     }
 
     #[test]
-    fn settings_patch_of_a_peek_shortcut_replaces_double_ctrl() {
+    fn peek_shortcut_and_double_ctrl_are_independent() {
         let mut double = Settings::default();
         double.peek.double_ctrl = true;
         for (path, value) in [
@@ -597,7 +597,9 @@ mod ipc {
             ("peek.hotkey", json!("ctrlAltSpace")),
         ] {
             let patched = patch_settings_path(&double, path, value.clone()).unwrap();
-            assert!(!patched.peek.double_ctrl, "{path} {value}");
+            assert!(patched.peek.double_ctrl, "{path} {value}");
+            let off = patch_settings_path(&Settings::default(), path, value).unwrap();
+            assert!(!off.peek.double_ctrl, "{path}");
         }
         // Other paths keep it; a patch that sets it too keeps what it says.
         let patched = patch_settings_path(&double, "peek.dim", json!(false)).unwrap();
@@ -609,9 +611,13 @@ mod ipc {
         )
         .unwrap();
         assert!(patched.peek.double_ctrl);
-        let patched =
-            patch_settings_path(&Settings::default(), "peek.doubleCtrl", json!(true)).unwrap();
-        assert!(patched.peek.double_ctrl);
+        let chosen = patched.peek.chosen_hotkey();
+        let off = patch_settings_path(&patched, "peek.doubleCtrl", json!(false)).unwrap();
+        assert!(!off.peek.double_ctrl);
+        assert_eq!(off.peek.chosen_hotkey(), chosen);
+        let on = patch_settings_path(&off, "peek.doubleCtrl", json!(true)).unwrap();
+        assert!(on.peek.double_ctrl);
+        assert_eq!(on.peek.chosen_hotkey(), chosen);
     }
 
     #[test]

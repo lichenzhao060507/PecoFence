@@ -494,9 +494,8 @@ pub struct PeekSettings {
     /// shortcut is ignored the same way.
     #[serde(default)]
     pub custom_hotkey: Option<String>,
-    /// Peek's shortcut is pressing Ctrl twice (Peek opens with the search box) instead of
-    /// `hotkey` / `customHotkey`, which stay saved but are not registered. Setting another
-    /// shortcut turns this off.
+    /// Also open Peek with the search box by tapping Ctrl twice. The configured
+    /// combination still toggles Peek without opening the search box.
     #[serde(default)]
     pub double_ctrl: bool,
 }
