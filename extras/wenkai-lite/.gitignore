@@ -1,0 +1,7 @@
+/build/
+/guard-*/
+/guard-start.txt
+/failures.txt
+*.exe
+*.bak
+*.ini

@@ -323,13 +323,20 @@ mod tests {
 
     #[test]
     fn the_registrys_classes_give_the_extensions_explorer_lists() {
-        // Every Windows has 文本文档 in its 新建.
+        // An editor can claim .txt without registering ShellNew. Compare the
+        // enumeration with direct lookups for plain and per-ProgID keys.
         let found = own_classes();
         assert!(found.iter().all(|e| e.starts_with('.')));
-        assert!(
-            found.iter().any(|e| e.eq_ignore_ascii_case(".txt")),
-            "{found:?}"
-        );
+        for ext in [".txt", ".lnk", ".zip", ".docx", ".rtf"] {
+            let plain = class_key(&format!(r"{ext}\ShellNew"));
+            let nested = reg_text(HKEY_CLASSES_ROOT, ext, "")
+                .is_some_and(|id| class_key(&format!(r"{ext}\{id}\ShellNew")));
+            assert_eq!(
+                found.iter().any(|e| e.eq_ignore_ascii_case(ext)),
+                plain || nested,
+                "{ext} in {found:?}"
+            );
+        }
     }
 
     #[test]
