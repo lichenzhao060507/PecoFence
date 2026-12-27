@@ -7,7 +7,7 @@ try {
  $csc="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
  & $csc /nologo /optimize+ /target:winexe /out:WenKaiLite.exe "$src\Lite.cs" /r:System.Windows.Forms.dll /r:System.Drawing.dll
  if($LASTEXITCODE){throw 'strip compile'}
- foreach($name in 'RecoveryTests','LiteWindowTests','LiteSim'){
+ foreach($name in 'RecoveryTests','LiteWindowTests','LiteSim','DiskWorkerTests'){
   & $csc /nologo /optimize+ /target:exe "/main:$name" "/out:$name.exe" "$src\Lite.cs" "$src\$name.cs" /r:System.Windows.Forms.dll /r:System.Drawing.dll
   if($LASTEXITCODE){throw "$name compile"}
   & ".\$name.exe"

@@ -1,5 +1,6 @@
 import os,re,hashlib
 from pathlib import Path
+from functools import lru_cache
 from urllib.parse import quote
 from datetime import datetime,date,time,timedelta,timezone
 import yaml
@@ -27,11 +28,17 @@ def when(value):
     return (found[1],hm(found[2]) if found[2] else '') if found else ('','')
 def matches_rule(raw,day,start):
     raw=str(raw).strip()
+    # Only cache the pure calendar predicate. Completion and skip lists change
+    # independently and are checked before every lookup in rows().
+    return (_cached_rule if len(raw) <= 4096 else _matches_rule)(raw,day,start)
+
+def _matches_rule(raw,day,start):
     match=re.match(r'^DTSTART[:=](\d{8})(?:T\d{6}Z?)?;',raw)
     if match:
         start=datetime.strptime(match[1],'%Y%m%d').date()
         raw=raw[match.end():]
     if day<start:return False
+    if raw == 'FREQ=DAILY':return True
     # Check every rule, including EXRULE. A zero step can hang dateutil's iterator.
     fields=re.split(r'[:;\s]+',raw.upper())
     freqs=[f for f in fields if f.startswith('FREQ=')]
@@ -43,6 +50,9 @@ def matches_rule(raw,day,start):
     raw=re.sub(r'UNTIL=(\d{8})T\d{6}Z?',r'UNTIL=\1',raw)
     rr=rrulestr(raw,dtstart=datetime.combine(start,time()))
     return bool(rr.between(datetime.combine(day,time()),datetime.combine(day,time.max),inc=True))
+
+_cached_rule = lru_cache(maxsize=256)(_matches_rule)
+
 def rows(root,day):
     iso=day.isoformat()
     daily=root/'日历'/(iso+'.md')

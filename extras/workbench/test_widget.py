@@ -72,6 +72,78 @@ class WidgetTest(unittest.TestCase):
     def add(self):
         return store.add('独立测试', self.today, '12:34', 'high')
 
+    def test_malformed_focus_sort_keys_are_read_only_fallbacks(self):
+        for i, value in enumerate(('[bad]', '{bad: true}', 'null', '2026-12-25', '42', '""')):
+            p = self.tasks / f'fallback-{i}.md'
+            data = (f'---\ntitle: {value}\nstatus: open\npriority: {value}\n'
+                    f'due: {self.today}\n---\n').encode()
+            p.write_bytes(data)
+            meta, digest = snapshot.note(p)
+            self.assertEqual((meta['title'], meta['priority']), (p.stem, 'normal'))
+            self.assertEqual((p.read_bytes(), digest), (data, store.ident(data)))
+        self.add()
+        items, issues, _ = agenda.rows(self.vault, dt.date.fromisoformat(self.today))
+        self.assertEqual(issues, 0)
+        self.assertEqual(len(items), 7)
+        self.assertEqual([r[1] for r in items if not r[0]], [f'fallback-{i}' for i in range(6)])
+
+    def test_bad_yaml_skips_one_task(self):
+        self.add()
+        for n, value in enumerate(('[not_a_map]', 'title: [missing')):
+            (self.tasks / f'broken-{n}.md').write_text(f'---\n{value}\n---\n', encoding='utf8')
+        items, issues, _ = agenda.rows(self.vault, dt.date.fromisoformat(self.today))
+        self.assertEqual((len(items), issues), (1, 2))
+
+    def test_recurrence_cache_keys_and_limit(self):
+        start = dt.date(2024, 2, 29)
+        tomorrow = start + dt.timedelta(days=1)
+        rule = 'FREQ=DAILY;INTERVAL=2'
+        cache = agenda._cached_rule
+        cache.cache_clear()
+        self.addCleanup(cache.cache_clear)
+        self.assertTrue(agenda.matches_rule(rule, start, start))
+        self.assertTrue(agenda.matches_rule(rule, start, start))
+        self.assertEqual(cache.cache_info().hits, 1)
+        self.assertFalse(agenda.matches_rule(rule, tomorrow, start))
+        self.assertTrue(agenda.matches_rule(rule, tomorrow, tomorrow))
+        self.assertTrue(agenda.matches_rule('FREQ=DAILY', tomorrow, start))
+        for n in range(350):
+            day = start + dt.timedelta(days=n)
+            self.assertEqual(agenda.matches_rule('FREQ=DAILY', day, start), True)
+        self.assertEqual(cache.cache_info().currsize, 256)
+
+    def test_cache_cannot_hide_completion_or_skip(self):
+        day = dt.date.fromisoformat(self.today)
+        path = self.vault/'TaskNotes/循环任务/item.md'
+        for field in ('', 'complete_instances', 'skipped_instances', ''):
+            extra = f'{field}: [{self.today}]\n' if field else ''
+            path.write_text(f'---\nstatus: open\nrecurrence: FREQ=DAILY\n{extra}---\n', encoding='utf8')
+            snapshot.note.cache_clear()
+            items, issues, _ = agenda.rows(self.vault, day)
+            self.assertEqual((len(items), issues), (int(not field), 0))
+
+    def test_busy_state_retries_are_bounded(self):
+        store.put('revision.json', 1)
+        denied = PermissionError(13, 'busy', 'revision.json', 5)
+        replace = os.replace
+        tries = []
+        def busy_once(src, dst):
+            tries.append(src)
+            if len(tries)==1:
+                raise denied
+            replace(src, dst)
+        with patch.object(os, 'replace', side_effect=busy_once):
+            store.put('revision.json', 2)
+        self.assertEqual((len(tries), store.revision_hint()), (2, 2))
+        with patch.object(os, 'replace', side_effect=denied) as mock:
+            with self.assertRaises(PermissionError):
+                store.put('revision.json', 3)
+            self.assertEqual(mock.call_count, 4)
+        self.assertEqual(store.revision_hint(), 2)
+        self.assertFalse(list(store.DATA.glob('*.tmp')))
+        (store.DATA/'revision.json').write_bytes(b'{')
+        self.assertEqual(store.revision_hint(), 0)
+
     def test_duplicate_create_race(self):
         def insert_competitor(src, dst):
             dst.write_bytes(b'other')

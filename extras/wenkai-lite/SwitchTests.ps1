@@ -1,7 +1,7 @@
 $ErrorActionPreference='Stop'
 $code=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Lite.cs'))
 $a=$code.IndexOf('void CheckCover()')
-$b=$code.IndexOf('bool showDisk,reading;')
+$b=$code.IndexOf('bool showDisk;')
 $probe=$code.Substring($a,$b-$a).Replace('!Visible','!fakeVisible').Replace('GetAncestor(WindowFromPoint(pt),2)','fakeCover').Replace('DwmGetWindowAttribute(Handle,14,out cloak,4)','FakeDwm(out cloak)').Replace('SetWindowPos(Handle','FakePos(Handle')
 if($probe.Contains('SetWindowPos(') -or !$probe.Contains('FakePos(Handle')){throw 'test substitution'}
 $fixture=@'

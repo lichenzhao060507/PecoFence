@@ -3,8 +3,7 @@ import datetime as dt
 import json
 import threading
 import queue
-from functools import cache
-from snapshot import note, Watch, agenda_paths, daily as daily_note
+from snapshot import note, Watch, View, per_view, agenda_paths, daily as daily_note
 from pathlib import Path
 import subprocess
 import sys
@@ -13,7 +12,7 @@ import panel as host
 import insights
 import headlines
 from panel import A, B, G, O, S, V, btn, cell, esc, line
-from store import ROOT, ZONE, get, lock, now, put, when, changed
+from store import ROOT, ZONE, get, lock, now, put, when, changed, revision_hint
 
 HERE = Path(__file__).resolve().parent
 PAGES = {
@@ -24,10 +23,10 @@ PAGES = {
 
 
 # One panel per stream. Only read-side functions are cached.
-host.tasks, host.plan, host.rows = map(cache, (host.tasks, host.plan, host.rows))
+host.tasks, host.plan, host.rows = map(per_view, (host.tasks, host.plan, host.rows))
 
 
-@cache
+@per_view
 def deadlines(today):
     result, bad = [], 0
     seen = set()
@@ -57,10 +56,13 @@ def deadlines(today):
         for _, path in host.plan():
             if not path or path.name == '现在.md':
                 continue
-            m = note(path)[0]
-            if str(m.get('状态','')) in ('已完成','完成','已取消','已归档','放弃','等结果','已结束'):
-                continue
-            add(m.get('截止'), m.get('title') or path.stem, path)
+            try:
+                m = note(path)[0]
+                if str(m.get('状态','')) in ('已完成','完成','已取消','已归档','放弃','等结果','已结束'):
+                    continue
+                add(m.get('截止'), m.get('title') or path.stem, path)
+            except Exception:
+                bad += 1
     except Exception:
         bad += 1
     return sorted(result, key=lambda r:(r[0],r[1] or '23:59',r[2])), bad
@@ -79,12 +81,20 @@ class Sources(Watch):
         super().__init__(ROOT)
         self.lock = threading.Lock()
         self.epoch = 0
+        self.view = None
 
     def refresh(self):
-        if self.changed(now().date()):
-            for read in (host.tasks, host.plan, host.rows, daily_note, deadlines, note, agenda_paths):
-                read.cache_clear()
-            self.epoch += 1
+        # Serialize only the watcher and the revision swap. Never hold this
+        # lock across directory walks, parsing, rendering or output.
+        with self.lock:
+            if self.changed(now().date()):
+                self.epoch += 1
+                self.view = View(self.epoch, self.version[1], self.cycle)
+            return self.view
+
+    def invalidate(self):
+        with self.lock:
+            self.version = None
 
 
 class Pages(host.Panel):
@@ -103,28 +113,37 @@ class Pages(host.Panel):
     def show(self, pending=None):
         if self.kind=='clock':
             return self.render()
-        # Publish navigation before waiting for an in-progress or invalidated scan.
-        if pending and self.sources.lock.locked():
-            pending()
-            pending = None
-        with self.sources.lock:
-            self.sources.refresh()
-            self.revision = self.sources.version[1]
-            if self.epoch != self.sources.epoch:
+        original_page = self.page
+        for _ in range(3):
+            view = self.sources.refresh()
+            if self.epoch != view.epoch:
                 if pending:
                     pending()
-                self.epoch = self.sources.epoch
+                    pending = None
+                self.epoch = view.epoch
+                self.page = original_page
                 self.caption = None
                 self.frames.clear()
-            # Reuse only stable first pages, keeping their action map with the text.
             if self.last and time.time() - self.last[1] >= 300:
                 self.last = None
-            if self.kind != 'focus' or self.page or self.last or time.time() < self.until:
-                return self.render()
-            if self.tab not in self.frames or not self.caption:
-                self.frames[self.tab] = self.render(), self.actions
-            text, self.actions = self.frames[self.tab]
-            return text
+            reuse = self.kind=='focus' and not self.page and not self.last and time.time() >= self.until
+            # A complete cached frame needs no I/O or second revision read.
+            if reuse and self.caption and self.tab in self.frames:
+                text, self.actions = self.frames[self.tab]
+                self.revision = view.revision
+                return text
+            with view.use():
+                text = self.render()
+            if self.sources.refresh() is view:
+                if reuse:
+                    self.frames[self.tab] = text, self.actions
+                self.revision = view.revision
+                return text
+        # A continuous edit storm must not monopolize this stream or publish
+        # buttons bound to an obsolete digest. The worker will retry later.
+        self.actions = {}
+        self.page = original_page
+        raise RuntimeError('sources changed repeatedly during render')
 
     def render(self):
         self.actions = {}
@@ -180,8 +199,11 @@ class Pages(host.Panel):
             entries = {}
             for _,path in host.plan():
                 if path and path.name!='现在.md':
-                    m = note(path)[0]
-                    entries[path] = (m.get('状态',''),when(m.get('截止'))[0])
+                    try:
+                        m = note(path)[0]
+                        entries[path] = (m.get('状态',''),when(m.get('截止'))[0])
+                    except Exception:
+                        continue
             for _,_,_,path,_ in host.tasks()[0]:
                 m = note(path)[0]
                 entries[path] = (m.get('status',''),when(m.get('due'))[0])
@@ -307,8 +329,7 @@ class Pages(host.Panel):
                 self.tell('再次点击确认移除',6)
             return
         if act=='refresh':
-            with self.sources.lock:
-                self.sources.version = None
+            self.sources.invalidate()
         super().handle(act)
 
 
@@ -352,19 +373,20 @@ def run():
             switch = act.startswith('page-') or act in ('plan','late','next')
             try:
                 if not act and time.monotonic()-last < delay-.01:
-                    current = get('timer.json',host.timer_default()) if kind=='clock' else get('revision.json',0)
+                    current = get('timer.json',host.timer_default()) if kind=='clock' else revision_hint()
                     if revision == current:
                         continue
                 if act and act not in ('@attach','@open'):
                     try:
                         panel.handle(act)
                     except Exception:
-                        with sources.lock:
-                            sources.version = None
+                        sources.invalidate()
                         panel.tell('记录已变化或暂不可写，已重新读取')
                 out = panel.show(waiting if switch else None)
                 revision = panel.timer_state if kind=="clock" else panel.revision
             except Exception:
+                panel.actions = {}
+                revision = None
                 out = '暂时无法读取，请点击重试 | action=refresh'
             if out!=previous or switch:
                 emit(out)

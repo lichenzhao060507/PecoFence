@@ -9,12 +9,24 @@ def ident(s):return hashlib.sha256(s).hexdigest()[:24]
 def get(p,default):
     try:return json.loads((DATA/p).read_text(encoding='utf8'))
     except FileNotFoundError:return default
+def revision_hint():
+    # A missing/busy refresh hint must not make the notes unavailable.
+    try:return get('revision.json',0)
+    except (ValueError,OSError):return 0
 def put(p,value):
     DATA.mkdir(parents=True,exist_ok=True)
     tmp=DATA/(uuid.uuid4().hex+'.tmp')
     try:
         tmp.write_text(json.dumps(value,ensure_ascii=False),encoding='utf8')
-        os.replace(tmp,DATA/p)
+        # Windows can deny replacement while a reader briefly holds this file.
+        # Only retry our serialized state, never repeat a note edit.
+        for delay in (.005,.015,.035,None):
+            try:
+                os.replace(tmp,DATA/p)
+                break
+            except PermissionError as e:
+                if delay is None or getattr(e,'winerror',None) not in (5,32,33):raise
+                time.sleep(delay)
     finally:tmp.unlink(missing_ok=True)
 _threads=threading.Lock()
 @contextlib.contextmanager
@@ -30,10 +42,12 @@ def note_changed():
     # snapshot.Watch also observes vault changes and periodically rescans.
     try:changed()
     except OSError:pass
-def safe(path):
-    root=ROOT.resolve()
-    if path.suffix!='.md' or not path.resolve().is_relative_to(root) or path.is_symlink():raise ValueError('path')
+def checked_note_path(path,root,*,existing):
+    if path.suffix!='.md' or not path.resolve(strict=existing).is_relative_to(root) or path.is_symlink():raise ValueError('path')
     return path
+def safe(path):
+    # Writes always resolve the current root, including before creating a file.
+    return checked_note_path(path,ROOT.resolve(),existing=False)
 def editable(p):
     safe(p)
     if not any(p.resolve().is_relative_to((ROOT/k).resolve()) for k in ('TaskNotes/Tasks','TaskNotes/循环任务','日历')):raise ValueError('read only')

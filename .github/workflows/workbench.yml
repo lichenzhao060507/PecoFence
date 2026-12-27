@@ -19,12 +19,23 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Test widget helpers and isolated backup restore
-        run: python -B extras/workbench/test_workbench.py
+      - name: Install workbench test dependencies
+        run: >-
+          python -m pip install --disable-pip-version-check --only-binary=:all:
+          PyYAML==6.0.3 python-dateutil==2.9.0.post0 pywin32==312 six==1.17.0
+      - name: Test agenda, concurrent streams and isolated backup restore
+        timeout-minutes: 3
+        run: python -B -X utf8 -m unittest discover -v -s extras/workbench -p "test*.py"
+      - name: Test hidden status strip, disk worker and Explorer guard
+        shell: powershell
+        timeout-minutes: 3
+        run: .\extras\wenkai-lite\AuditTests.ps1
       - name: Test core preferences and layouts
         run: cargo test --locked --release -p pecofence-core --lib workspace_
       - name: Test file views and tracking
         run: cargo test --locked --release -p pecofence --bin pecofence workspace_ -- --test-threads=1
+      - name: Test Windows ShellNew registry compatibility
+        run: cargo test --locked --release -p pecofence-platform --lib shell_new -- --test-threads=1
       - name: Compile desktop and helpers
         run: cargo build --locked --release -p pecofence -p pecofence-shell -p pecofence-watchdog
       - name: Compile CLI

@@ -8,6 +8,50 @@ using Microsoft.Win32;
 using System.Linq;
 using System.Diagnostics;
 using System.Threading.Tasks;
+using Monitor = System.Threading.Monitor;
+using Thread = System.Threading.Thread;
+
+// The ~30s gap between reads lets .NET Framework retire pool workers.
+// Keep one sleeping reader. No queued reads, no UI waits for a slow volume.
+sealed class DiskWorker : IDisposable {
+ readonly object gate = new object();
+ readonly Action scan;
+ Thread thread;
+ bool requested, stopped;
+ internal DiskWorker(Action scan) { this.scan=scan; }
+
+ internal bool Request() {
+  lock(gate) {
+   if(stopped || requested)return false;
+   if(thread==null) {
+    thread=new Thread(Run){IsBackground=true,Name="Disk space"};
+    thread.Start();
+   }
+   requested=true;
+   Monitor.Pulse(gate);
+   return true;
+  }
+ }
+ void Run() {
+  while(true) {
+   lock(gate) {
+    while(!stopped && !requested)Monitor.Wait(gate);
+    if(stopped)return;
+   }
+   // An unhandled exception on a background thread would bypass the UI's
+   // crash guard. Keep the last reading and allow the next scheduled retry.
+   try{scan();}
+   catch(Exception error){Lite.Log("Disk read failed: "+error.GetType().Name);}
+   lock(gate)requested=false;
+  }
+ }
+ public void Dispose() {
+  lock(gate) {
+   stopped=true;
+   Monitor.Pulse(gate);
+  }
+ }
+}
 
 // Called by the existing UI timer. No external hooks, event-log polls or helper process.
 sealed class ShellRecovery {
@@ -188,7 +232,7 @@ protected override void OnHandleDestroyed(EventArgs e){
  KeysFor(0);keysWindow=IntPtr.Zero;
  base.OnHandleDestroyed(e);
 }
-static void Log(string s){try{File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"strip.log"),s+Environment.NewLine);}catch{}}
+internal static void Log(string s){try{File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"strip.log"),s+Environment.NewLine);}catch{}}
 [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int ht,int flags);
 
 // Out-of-process foreground notifications run on this UI thread. No code in Explorer.
@@ -219,7 +263,8 @@ void WindowSwitched(IntPtr hook,uint evt,IntPtr hwnd,int obj,int child,uint tid,
  }
 }
 
-bool showDisk,reading;
+bool showDisk;
+readonly DiskWorker reader;
 int tick;
 readonly ShellRecovery recovery = new ShellRecovery();
 readonly Stopwatch uptime = Stopwatch.StartNew();
@@ -232,12 +277,9 @@ protected override void OnMouseMove(MouseEventArgs e){
  string t=z>=10?diskTip:z>0?"左键切换，中键关闭":"";
  if(tip.GetToolTip(this)!=t)tip.SetToolTip(this,t);
 }
-async void ReadSpace(){
- if(reading)return;
- reading=true;
- try{
+void ReadSpace(){reader.Request();}
+void ScanVolumes(){
  var names=new[]{"C --","D --"};var colors=new[]{normal,normal};string info="";
- await Task.Run(delegate{
  for(int i=0;i<2;i++){
  string name=i==0?"C":"D";
  try{
@@ -246,13 +288,15 @@ async void ReadSpace(){
  double f=d.AvailableFreeSpace/1073741824.0,total=d.TotalSize/1073741824.0,pct=f*100/total;
  names[i]=name+" "+f.ToString("0.0")+"G";colors[i]=pct<5?bad:pct<10?warn:normal;
  info+=String.Format("{0} 盘  可用 {1:0.0} / {2:0.0} GiB   {3:0.0}%\n",name,f,total,pct);
- }catch(IOException){}catch(UnauthorizedAccessException){}
+ }catch(IOException){}catch(UnauthorizedAccessException){}catch(System.Security.SecurityException){}
  }
- });
- if(Disposing||IsDisposed)return;
- if(!disk.SequenceEqual(names)||!dc.SequenceEqual(colors)){disk=names;dc=colors;Invalidate();}
- diskTip=info.Trim();
- }finally{reading=false;}
+ try{
+  BeginInvoke((Action)delegate{
+   if(Disposing||IsDisposed)return;
+   if(!disk.SequenceEqual(names)||!dc.SequenceEqual(colors)){disk=names;dc=colors;Invalidate();}
+   diskTip=info.Trim();
+  });
+ }catch(InvalidOperationException){} // Handle destroyed or recreated during the read.
 }
 void UpdateStrip(){
  RECT r=new RECT(); IntPtr tray=FindWindow("Shell_TrayWnd",null);
@@ -295,6 +339,7 @@ void UpdateStrip(){
 if(changed){Invalidate();Log(DateTime.Now+" desk "+c+"/"+n+" "+Bounds);}
 }
 Lite(){
+ reader=new DiskWorker(ScanVolumes);
  ShowInTaskbar=false;FormBorderStyle=FormBorderStyle.None;TopMost=true;
  StartPosition=FormStartPosition.Manual;DoubleBuffered=true;BackColor=Color.FromArgb(25,27,36);
  onSwitch=WindowSwitched;
@@ -305,6 +350,7 @@ Lite(){
 }
 protected override void Dispose(bool disposing){
  if(disposing&&!IsDisposed){
+  reader.Dispose();
   activeTray=IntPtr.Zero;
   if(listener!=IntPtr.Zero){UnhookWinEvent(listener);listener=IntPtr.Zero;}
   settle.Stop();settle.Dispose();pulse.Stop();pulse.Dispose();tip.Dispose();KeysFor(0);
